@@ -44,7 +44,8 @@ private slots:
 private:
   void notify(const QString &summary, const QString &body,
               const QStringList &actions = {},
-              const QString &targetFilePath = {});
+              const QString &targetFilePath = {}, uchar urgency = 1,
+              int timeoutMs = -1);
   void setupShutterSound();
 
   QSoundEffect m_shutterSound;
