@@ -2,6 +2,7 @@
 
 #include <QDBusConnection>
 #include <QDBusInterface>
+#include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #include <QDesktopServices>
 #include <QDir>
@@ -16,6 +17,10 @@ namespace {
 constexpr auto notificationsService = "org.freedesktop.Notifications";
 constexpr auto notificationsPath = "/org/freedesktop/Notifications";
 constexpr auto notificationsInterface = "org.freedesktop.Notifications";
+constexpr auto desktopEntry = "org.ro_asd.ro_screenshot";
+// freedesktop urgency: 0 düşük, 1 normal, 2 kritik.
+constexpr uchar urgencyLow = 0;
+constexpr uchar urgencyNormal = 1;
 } // namespace
 
 DesktopFeedback::DesktopFeedback(QObject *parent) : QObject(parent) {
@@ -66,10 +71,7 @@ void DesktopFeedback::showCaptureSuccess(const QString &filePath,
                                          const QString &fileName,
                                          bool savedToDisk,
                                          bool copiedToClipboard) {
-  if (isDoNotDisturbActive()) {
-    return;
-  }
-
+  // Rahatsız Etme kipini bildirim sunucusu uygular; burada ayrıca denetlenmez.
   QStringList status;
   if (savedToDisk) {
     status << tr("Diske kaydedildi: %1").arg(fileName);
@@ -78,32 +80,30 @@ void DesktopFeedback::showCaptureSuccess(const QString &filePath,
     status << tr("Panoya kopyalandı");
   }
 
+  // Bildirime tıklamak ("default") dosyayı açar; en fazla iki düğme.
   QStringList actions;
   if (savedToDisk && !filePath.isEmpty()) {
-    actions << QStringLiteral("open_folder") << tr("Klasörü Aç");
-    actions << QStringLiteral("open_file") << tr("Görüntüle");
+    actions << QStringLiteral("default") << tr("Görüntüle");
+    actions << QStringLiteral("open_folder") << tr("Klasörü aç");
   }
   if (!copiedToClipboard && !filePath.isEmpty()) {
-    actions << QStringLiteral("copy") << tr("Panoya Kopyala");
+    actions << QStringLiteral("copy") << tr("Panoya kopyala");
   }
 
-  notify(tr("Ekran Görüntüsü Yakalandı"), status.join(QStringLiteral(" • ")),
-         actions, filePath);
+  notify(tr("Ekran görüntüsü alındı"), status.join(QStringLiteral(" • ")),
+         actions, savedToDisk ? filePath : QString(), urgencyLow, -1);
 }
 
 void DesktopFeedback::showError(const QString &message,
                                 CaptureErrorCode /*code*/) {
-  if (isDoNotDisturbActive()) {
-    return;
-  }
-  notify(tr("Ekran Görüntüsü Alınamadı"), message);
+  // Hata, kullanıcı kapatana kadar ekranda kalır (zaman aşımı 0).
+  notify(tr("Ekran görüntüsü alınamadı"), message, {}, {}, urgencyNormal, 0);
 }
 
 void DesktopFeedback::showProgress(int percent, const QString &statusText) {
-  if (isDoNotDisturbActive()) {
-    return;
-  }
-  notify(tr("İşleniyor (%1%)").arg(percent), statusText);
+  // Aynı bildirim güncellenir (replaces_id); her adımda yenisi açılmaz.
+  notify(tr("İşleniyor (%1%)").arg(percent), statusText, {}, {}, urgencyLow,
+         -1);
 }
 
 void DesktopFeedback::playShutter() {
@@ -124,7 +124,8 @@ void DesktopFeedback::playShutter() {
 
 void DesktopFeedback::notify(const QString &summary, const QString &body,
                              const QStringList &actions,
-                             const QString &targetFilePath) {
+                             const QString &targetFilePath, uchar urgency,
+                             int timeoutMs) {
   QDBusInterface notificationService(
       QString::fromLatin1(notificationsService),
       QString::fromLatin1(notificationsPath),
@@ -138,18 +139,38 @@ void DesktopFeedback::notify(const QString &summary, const QString &body,
 
   QVariantMap hints;
   hints.insert(QStringLiteral("desktop-entry"),
-               QStringLiteral("org.ro_asd.ro_screenshot"));
+               QString::fromLatin1(desktopEntry));
+  hints.insert(QStringLiteral("urgency"), QVariant::fromValue(urgency));
   if (!targetFilePath.isEmpty()) {
-    hints.insert(QStringLiteral("image-path"), targetFilePath);
+    // Plasma dosyanın küçük önizlemesini gösterir ve bildirimden
+    // sürüklenebilir.
+    hints.insert(QStringLiteral("x-kde-urls"),
+                 QStringList{QUrl::fromLocalFile(targetFilePath).toString()});
   }
 
-  notificationService.asyncCall(
-      QStringLiteral("Notify"), QStringLiteral("ro-ScreenShot"), uint{0},
-      QStringLiteral("camera-photo"), summary, body, actions, hints, 5000);
+  // Önceki bildirim hâlâ açıksa onun yerine geçer; kapanmışsa sunucu yeni
+  // kimlik verir.
+  const QDBusPendingCall call = notificationService.asyncCall(
+      QStringLiteral("Notify"), QStringLiteral("ro-ScreenShot"),
+      m_lastNotificationId, QString::fromLatin1(desktopEntry), summary, body,
+      actions, hints, timeoutMs);
+  auto *watcher = new QDBusPendingCallWatcher(call, this);
+  connect(watcher, &QDBusPendingCallWatcher::finished, this,
+          [this](QDBusPendingCallWatcher *w) {
+            const QDBusPendingReply<uint> reply = *w;
+            if (reply.isValid())
+              m_lastNotificationId = reply.value();
+            w->deleteLater();
+          });
 }
 
-void DesktopFeedback::handleNotificationAction(uint /*id*/,
+void DesktopFeedback::handleNotificationAction(uint id,
                                                const QString &actionKey) {
+  // ActionInvoked tüm uygulamaların bildirimleri için yayınlanır; yalnız
+  // bizimkine bak.
+  if (id == 0 || id != m_lastNotificationId) {
+    return;
+  }
   emit notificationActionTriggered(actionKey, m_lastNotificationFilePath);
 
   if (actionKey == QStringLiteral("open_folder")) {
@@ -157,7 +178,8 @@ void DesktopFeedback::handleNotificationAction(uint /*id*/,
       const QFileInfo fi(m_lastNotificationFilePath);
       QDesktopServices::openUrl(QUrl::fromLocalFile(fi.absolutePath()));
     }
-  } else if (actionKey == QStringLiteral("open_file")) {
+  } else if (actionKey == QStringLiteral("default") ||
+             actionKey == QStringLiteral("open_file")) {
     if (!m_lastNotificationFilePath.isEmpty()) {
       QDesktopServices::openUrl(
           QUrl::fromLocalFile(m_lastNotificationFilePath));
