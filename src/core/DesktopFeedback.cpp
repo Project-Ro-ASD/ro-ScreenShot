@@ -142,12 +142,14 @@ void DesktopFeedback::notify(const QString &summary, const QString &body,
                QString::fromLatin1(desktopEntry));
   hints.insert(QStringLiteral("urgency"), QVariant::fromValue(urgency));
   if (!targetFilePath.isEmpty()) {
-    // Plasma dosyanın küçük önizlemesini gösterir ve bildirimden sürüklenebilir.
+    // Plasma dosyanın küçük önizlemesini gösterir ve bildirimden
+    // sürüklenebilir.
     hints.insert(QStringLiteral("x-kde-urls"),
                  QStringList{QUrl::fromLocalFile(targetFilePath).toString()});
   }
 
-  // Önceki bildirim hâlâ açıksa onun yerine geçer; kapanmışsa sunucu yeni kimlik verir.
+  // Önceki bildirim hâlâ açıksa onun yerine geçer; kapanmışsa sunucu yeni
+  // kimlik verir.
   const QDBusPendingCall call = notificationService.asyncCall(
       QStringLiteral("Notify"), QStringLiteral("ro-ScreenShot"),
       m_lastNotificationId, QString::fromLatin1(desktopEntry), summary, body,
@@ -164,7 +166,8 @@ void DesktopFeedback::notify(const QString &summary, const QString &body,
 
 void DesktopFeedback::handleNotificationAction(uint id,
                                                const QString &actionKey) {
-  // ActionInvoked tüm uygulamaların bildirimleri için yayınlanır; yalnız bizimkine bak.
+  // ActionInvoked tüm uygulamaların bildirimleri için yayınlanır; yalnız
+  // bizimkine bak.
   if (id == 0 || id != m_lastNotificationId) {
     return;
   }
