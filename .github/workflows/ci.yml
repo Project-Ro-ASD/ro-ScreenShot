@@ -14,6 +14,32 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  contract:
+    name: ro-app-contract
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Validate Ro-ASD application contract
+        run: python3 tools/validate-roasd-app.py
+
+  rpm:
+    name: ro-app-rpm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    container:
+      image: fedora:44
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Build the Fedora 44 RPM (x86_64)
+        shell: bash
+        run: |
+          set -euo pipefail
+          dnf install -y rpm python3
+          VERSION="$(sed -n 's/^Version:[[:space:]]*//p' packaging/ro-screenshot.spec)"
+          bash tools/build-rpm "${VERSION}" x86_64 "${RUNNER_TEMP}/rpms"
+
   build:
     name: Build & Test (Fedora 44)
     runs-on: ubuntu-latest
@@ -77,8 +103,11 @@ jobs:
             TMPDIR=/home/ro-test/tmp \
             ctest --test-dir build --output-on-failure
 
-      - name: Verify desktop entry
-        run: desktop-file-validate data/org.ro_asd.ro_screenshot.desktop
+      - name: Verify desktop entry and AppStream metadata
+        run: |
+          dnf install -y appstream
+          desktop-file-validate data/org.ro_asd.ro_screenshot.desktop
+          appstreamcli validate --no-net data/org.ro_asd.ro_screenshot.metainfo.xml
 
       - name: Verify Clang-Format
         run: |
@@ -87,12 +116,16 @@ jobs:
   ro-app-gate:
     name: ro-app-gate
     if: ${{ always() }}
-    needs: [build]
+    needs: [contract, build, rpm]
     runs-on: ubuntu-24.04
     steps:
       - name: Enforce final application gate
         env:
+          CONTRACT_RESULT: ${{ needs.contract.result }}
           BUILD_RESULT: ${{ needs.build.result }}
+          RPM_RESULT: ${{ needs.rpm.result }}
         run: |
           set -euo pipefail
+          [[ "${CONTRACT_RESULT}" == "success" ]]
           [[ "${BUILD_RESULT}" == "success" ]]
+          [[ "${RPM_RESULT}" == "success" ]]
