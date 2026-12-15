@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Builds the ro-screenshot RPM and SRPM for one architecture on Fedora 44.
+# usage: tools/build-rpm <X.Y.Z> <x86_64|aarch64> <empty-output-dir>
+set -euo pipefail
+cd "$(dirname "$0")/.."
+VERSION="${1:-}"
+ARCH="${2:-}"
+OUTDIR="${3:-}"
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "usage: tools/build-rpm <X.Y.Z> <x86_64|aarch64> <output-dir>" >&2; exit 2; }
+[[ "$ARCH" == x86_64 || "$ARCH" == aarch64 ]] || exit 2
+[[ -n "$OUTDIR" ]] || exit 2
+[[ "$(rpm --eval '%{?fedora}')" == 44 ]] || { echo "Fedora 44 is required" >&2; exit 1; }
+[[ "$(uname -m)" == "$ARCH" ]] || { echo "Build on the requested native architecture" >&2; exit 1; }
+# CI containers start with only rpm and python3. Local builds never install packages.
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    dnf install -y rpm-build dnf-plugins-core
+    dnf builddep -y packaging/ro-screenshot.spec
+fi
+mkdir -p "$OUTDIR"
+OUTDIR="$(realpath "$OUTDIR")"
+[[ -z "$(find "$OUTDIR" -mindepth 1 -maxdepth 1 -print -quit)" ]] || { echo "Output directory must be empty" >&2; exit 1; }
+WORK="$(mktemp -d /tmp/ro-screenshot-rpm.XXXXXX)"
+trap 'rm -rf "$WORK"' EXIT
+mkdir -p "$WORK"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS,tmp}
+# Explicit source list: local helpers and build outputs never enter the SRPM.
+tar --sort=name --mtime='UTC 2026-01-01' --owner=0 --group=0 --numeric-owner \
+    --transform="s|^|ro-screenshot-$VERSION/|" \
+    -czf "$WORK/SOURCES/ro-screenshot-$VERSION.tar.gz" \
+    --exclude=__pycache__ \
+    CMakeLists.txt LICENSE README.md CHANGELOG.md data i18n src tests tools \
+    packaging/ro-screenshot.spec
+sed "s/^Version:.*/Version:        $VERSION/" packaging/ro-screenshot.spec > "$WORK/SPECS/ro-screenshot.spec"
+# RPM_BUILD_NCPUS limits parallel jobs (Qt/QML builds are memory hungry).
+rpmbuild -ba --define "_smp_build_ncpus ${RPM_BUILD_NCPUS:-2}" --define "_topdir $WORK" --define "_tmppath $WORK/tmp" \
+    --define 'dist .fc44' \
+    "$WORK/SPECS/ro-screenshot.spec"
+# Debug subpackages are disabled: only the declared package and its SRPM are exported.
+mapfile -t PACKAGES < <(find "$WORK/RPMS" "$WORK/SRPMS" -type f -name '*.rpm' | sort)
+[[ "${#PACKAGES[@]}" == 2 ]] || { echo "Expected one binary RPM and one SRPM" >&2; exit 1; }
+for package in "${PACKAGES[@]}"; do
+    [[ "$(rpm -qp --qf '%{NAME} %{VERSION} %{RELEASE}' "$package")" == "ro-screenshot $VERSION 1.fc44" ]]
+    cp "$package" "$OUTDIR/"
+done

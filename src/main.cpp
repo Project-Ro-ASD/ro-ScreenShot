@@ -55,7 +55,10 @@ int main(int argc, char *argv[]) {
   app.setApplicationDisplayName("ro-ScreenShot");
   app.setOrganizationName("ro-asd");
   app.setOrganizationDomain("ro-asd.org");
-  app.setApplicationVersion("1.0.0");
+  app.setApplicationVersion(QStringLiteral(RO_SCREENSHOT_VERSION));
+  // Wayland matches the window to the .desktop entry (taskbar icon, name).
+  QGuiApplication::setDesktopFileName(
+      QStringLiteral("org.ro_asd.ro_screenshot"));
 
   QCommandLineParser parser;
   parser.setApplicationDescription(

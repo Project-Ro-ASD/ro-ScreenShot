@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "component": "ro-screenshot",
+  "package_names": [
+    "ro-screenshot"
+  ],
+  "fedora_release": 44,
+  "architectures": [
+    "x86_64",
+    "aarch64"
+  ],
+  "source_rpm": true,
+  "trusted_release_workflow": ".github/workflows/release.yml"
+}

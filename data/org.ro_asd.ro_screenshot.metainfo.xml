@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.ro_asd.ro_screenshot</id>
+  <name>ro-ScreenShot</name>
+  <summary>Take, annotate and organize screenshots</summary>
+  <summary xml:lang="tr">Ekran görüntüsü al, düzenle ve düzenli tut</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <description>
+    <p>ro-ScreenShot is the screenshot application of Ro-ASD. Capture a region,
+    a window or the whole screen, mark up the result and keep every shot in a
+    searchable local library. Captures go through the desktop portal on
+    Wayland, and your files stay on your computer.</p>
+    <p xml:lang="tr">ro-ScreenShot, Ro-ASD'nin ekran görüntüsü uygulamasıdır.
+    Bir bölgeyi, bir pencereyi ya da tüm ekranı yakalayın, görüntünün üzerine
+    not alın ve tüm yakalamaları aranabilir yerel bir kütüphanede saklayın.
+    Wayland'de yakalama masaüstü portalı üzerinden yapılır; dosyalarınız
+    bilgisayarınızda kalır.</p>
+  </description>
+  <launchable type="desktop-id">org.ro_asd.ro_screenshot.desktop</launchable>
+  <url type="homepage">https://github.com/Project-Ro-ASD/ro-ScreenShot</url>
+  <url type="bugtracker">https://github.com/Project-Ro-ASD/ro-ScreenShot/issues</url>
+  <developer id="org.ro_asd">
+    <name>Project Ro-ASD</name>
+  </developer>
+  <provides>
+    <binary>ro-screenshot</binary>
+    <dbus type="user">org.ro_asd.ScreenShot</dbus>
+  </provides>
+  <categories>
+    <category>Graphics</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="1.0.0" date="2026-12-15"/>
+  </releases>
+</component>

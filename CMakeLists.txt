@@ -151,6 +151,11 @@ qt_add_executable(ro-screenshot
     ${RO_SCREENSHOT_SOURCES}
 )
 
+# QML is compiled to bytecode only. Compiling it to C++ (AOT) links the binary to
+# Qt's private API (Qt_6.N_PRIVATE_API), so every Fedora Qt minor update would
+# break the package until it is rebuilt.
+set_target_properties(ro-screenshot PROPERTIES QT_QMLCACHEGEN_ARGUMENTS "--only-bytecode")
+
 set_source_files_properties(src/ui/qml/MainHub.qml PROPERTIES QT_RESOURCE_ALIAS "MainHub.qml")
 set_source_files_properties(src/ui/qml/LibraryView.qml PROPERTIES QT_RESOURCE_ALIAS "LibraryView.qml")
 set_source_files_properties(src/ui/qml/SettingsView.qml PROPERTIES QT_RESOURCE_ALIAS "SettingsView.qml")
@@ -269,6 +274,11 @@ target_include_directories(ro-screenshot PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 
+# Packaging passes the release version (-DRO_SCREENSHOT_VERSION=X.Y.Z) so that
+# "ro-screenshot --version" always matches the RPM.
+set(RO_SCREENSHOT_VERSION "${PROJECT_VERSION}" CACHE STRING "Version reported by ro-screenshot --version")
+target_compile_definitions(ro-screenshot PRIVATE RO_SCREENSHOT_VERSION="${RO_SCREENSHOT_VERSION}")
+
 target_link_libraries(ro-screenshot PRIVATE
     Qt6::Core
     Qt6::Gui
@@ -284,6 +294,10 @@ target_link_libraries(ro-screenshot PRIVATE
 include(GNUInstallDirs)
 install(TARGETS ro-screenshot DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES data/org.ro_asd.ro_screenshot.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+install(FILES data/org.ro_asd.ro_screenshot.metainfo.xml DESTINATION ${CMAKE_INSTALL_DATADIR}/metainfo)
+install(FILES src/ui/assets/logo.svg
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps
+    RENAME org.ro_asd.ro_screenshot.svg)
 
 # Testing
 if(BUILD_TESTING)
