@@ -2,6 +2,7 @@
 
 #include <QDBusConnection>
 #include <QDBusInterface>
+#include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #include <QDesktopServices>
@@ -120,6 +121,21 @@ void DesktopFeedback::playShutter() {
       QStringLiteral("canberra-gtk-play"),
       {QStringLiteral("-i"), QStringLiteral("screen-capture"),
        QStringLiteral("-d"), QStringLiteral("ro-ScreenShot")});
+}
+
+void DesktopFeedback::closeLastNotification() {
+  if (m_lastNotificationId == 0) {
+    return;
+  }
+  QDBusMessage message = QDBusMessage::createMethodCall(
+      QString::fromLatin1(notificationsService),
+      QString::fromLatin1(notificationsPath),
+      QString::fromLatin1(notificationsInterface),
+      QStringLiteral("CloseNotification"));
+  message << m_lastNotificationId;
+  QDBusConnection::sessionBus().asyncCall(message);
+  // A closed id is not reused: the next notification gets a fresh one.
+  m_lastNotificationId = 0;
 }
 
 void DesktopFeedback::notify(const QString &summary, const QString &body,

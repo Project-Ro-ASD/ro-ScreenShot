@@ -109,7 +109,6 @@ Item {
                 }
                 RowLayout { Layout.fillWidth: true; Text { text: qsTr("Copy to clipboard"); color: colors.textMuted; font.pixelSize: 13; Layout.fillWidth: true } Switch { checked: settingsManager.autoCopyToClipboard; onToggled: settingsManager.autoCopyToClipboard = checked } }
                 RowLayout { Layout.fillWidth: true; Text { text: qsTr("Save to disk"); color: colors.textMuted; font.pixelSize: 13; Layout.fillWidth: true } Switch { checked: settingsManager.autoSaveToDisk; onToggled: settingsManager.autoSaveToDisk = checked } }
-                RowLayout { Layout.fillWidth: true; Text { text: qsTr("Floating preview card"); color: colors.textMuted; font.pixelSize: 13; Layout.fillWidth: true } Switch { checked: settingsManager.showFloatingThumbnail; onToggled: settingsManager.showFloatingThumbnail = checked } }
                 RowLayout { Layout.fillWidth: true; Text { text: qsTr("Desktop notification"); color: colors.textMuted; font.pixelSize: 13; Layout.fillWidth: true } Switch { checked: settingsManager.showNotification; onToggled: settingsManager.showNotification = checked } }
             }
 
@@ -127,55 +126,6 @@ Item {
                     Slider { Layout.fillWidth: true; from: 2; to: 16; stepSize: 2; value: settingsManager.magnifierZoom; onMoved: settingsManager.magnifierZoom = value }
                 }
                 RowLayout { Layout.fillWidth: true; Text { text: qsTr("Close overlay after capture"); color: colors.textMuted; font.pixelSize: 13; Layout.fillWidth: true } Switch { checked: settingsManager.closeOverlayOnCapture; onToggled: settingsManager.closeOverlayOnCapture = checked } }
-            }
-
-            RoSection {
-                Layout.fillWidth: true
-                title: qsTr("Appearance")
-                iconSource: "qrc:/qt/qml/ro_screenshot/assets/icon-theme.svg"
-                colors: root.colors
-
-                RowLayout {
-                    Layout.fillWidth: true; spacing: 8
-                    Text { text: qsTr("Theme"); color: colors.textMuted; font.pixelSize: 12; Layout.preferredWidth: 70 }
-                    Repeater {
-                        model: UiPreferencesManager.availableThemeModes
-                        delegate: Button {
-                            required property var modelData
-                            implicitWidth: 84; implicitHeight: 30
-                            text: modelData.label
-                            checkable: true; checked: UiPreferencesManager.themeMode === modelData.code
-                            onClicked: UiPreferencesManager.setThemeMode(modelData.code)
-                            contentItem: Text { text: parent.text; color: parent.checked ? RoPalette.card : colors.textSoft; font.pixelSize: 11; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                            background: Rectangle { color: parent.checked ? colors.accent : (parent.hovered ? colors.cardHover : colors.codeBg); border.color: parent.checked ? "transparent" : colors.border; radius: 7 }
-                        }
-                    }
-                }
-                RowLayout {
-                    Layout.fillWidth: true; spacing: 8
-                    Text { text: qsTr("Language"); color: colors.textMuted; font.pixelSize: 12; Layout.preferredWidth: 70 }
-                    RoButton {
-                        text: qsTr("System default (%1)").arg(LanguageManager.systemLanguageLabel)
-                        variant: LanguageManager.followsSystemLanguage ? "primary" : "ghost"
-                        colors: root.colors
-                        implicitHeight: 30
-                        onClicked: LanguageManager.useSystemLanguage()
-                    }
-                }
-                RowLayout {
-                    Layout.fillWidth: true; spacing: 8
-                    Text { text: qsTr("Manual override"); color: colors.textMuted; font.pixelSize: 11; Layout.preferredWidth: 70 }
-                    Repeater {
-                        model: LanguageManager.availableLanguages
-                        delegate: Button {
-                            text: modelData.nativeLabel
-                            checkable: true; checked: !LanguageManager.followsSystemLanguage && LanguageManager.currentLanguage === modelData.code
-                            onClicked: LanguageManager.setCurrentLanguage(modelData.code)
-                            contentItem: Text { text: parent.text; color: parent.checked ? RoPalette.card : colors.textSoft; font.pixelSize: 11; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                            background: Rectangle { implicitWidth: 76; implicitHeight: 30; color: parent.checked ? colors.accent : (parent.hovered ? colors.cardHover : colors.codeBg); border.color: parent.checked ? "transparent" : colors.border; radius: 7 }
-                        }
-                    }
-                }
             }
 
             RowLayout {

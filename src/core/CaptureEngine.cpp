@@ -197,7 +197,9 @@ void CaptureEngine::startCaptureWorkflow(CaptureMode mode, int delaySeconds,
   emit captureUiShouldHide();
   emit captureProgress(10, tr("Yakalama başlatılıyor..."));
 
-  const int delayMs = delaySeconds > 0 ? (delaySeconds * 1000) : 150;
+  // Give the compositor time to hide our window and any closing notification
+  // popup (their fade-out animations) before the screen is read.
+  const int delayMs = delaySeconds > 0 ? (delaySeconds * 1000) : 400;
   QTimer::singleShot(delayMs, this, [this, mode]() { executeCapture(mode); });
 }
 

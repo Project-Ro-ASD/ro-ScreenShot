@@ -23,6 +23,8 @@ public:
                  CaptureErrorCode code = CaptureErrorCode::Unknown);
   void showProgress(int percent, const QString &statusText);
   void playShutter();
+  // Closes our last notification if it is still on screen (before a capture).
+  void closeLastNotification();
 
   // DND (Do Not Disturb) inspection
   bool isDoNotDisturbActive() const;

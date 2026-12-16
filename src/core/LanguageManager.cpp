@@ -30,78 +30,19 @@ bool isSupported(const QString &code) {
 LanguageManager::LanguageManager(QCoreApplication *app, QQmlEngine *engine,
                                  QTranslator *translator, QObject *parent)
     : QObject(parent), m_app(app), m_engine(engine), m_translator(translator) {
+  // The interface language always follows the system (KDE "Region & Language").
+  // Older versions could store a manual override; drop it so it no longer wins.
   QSettings settings("ro-asd", "ro-screenshot");
-  // Before this key existed, the application persisted the detected system
-  // language as if it were a user choice. Prefer native system following for
-  // that legacy state; an explicit selection creates an override below.
-  m_followsSystemLanguage =
-      settings.value("General/FollowSystemLanguage", true).toBool();
-  if (m_followsSystemLanguage) {
-    applyLanguage(normalizeLanguageCode(systemLanguageCode()));
-  } else {
-    applyLanguage(normalizeLanguageCode(
-        settings.value("General/LanguageOverride", "en").toString()));
-  }
+  settings.remove("General/FollowSystemLanguage");
+  settings.remove("General/LanguageOverride");
+  settings.remove("General/Language");
+  applyLanguage(systemLanguageCode());
 }
 
 QString LanguageManager::currentLanguage() const { return m_currentLanguage; }
 
 QString LanguageManager::currentLanguageLabel() const {
   return displayNameForLanguage(m_currentLanguage);
-}
-
-bool LanguageManager::followsSystemLanguage() const {
-  return m_followsSystemLanguage;
-}
-
-QString LanguageManager::systemLanguageLabel() const {
-  return displayNameForLanguage(normalizeLanguageCode(systemLanguageCode()));
-}
-
-QVariantList LanguageManager::availableLanguages() const {
-  QVariantList list;
-  for (const auto &entry : kSupportedLanguages) {
-    QVariantMap map;
-    map["code"] = QString::fromLatin1(entry.code);
-    map["nativeLabel"] = QString::fromUtf8(entry.nativeLabel);
-    map["label"] = QString::fromUtf8(entry.label);
-    list.append(map);
-  }
-  return list;
-}
-
-void LanguageManager::setCurrentLanguage(const QString &languageCode) {
-  const QString normalized = normalizeLanguageCode(languageCode);
-  const bool changed =
-      m_followsSystemLanguage || m_currentLanguage != normalized;
-  m_followsSystemLanguage = false;
-  applyLanguage(normalized);
-
-  QSettings settings("ro-asd", "ro-screenshot");
-  settings.setValue("General/FollowSystemLanguage", false);
-  settings.setValue("General/LanguageOverride", m_currentLanguage);
-  settings.remove("General/Language");
-
-  if (changed) {
-    emit currentLanguageChanged();
-  }
-}
-
-void LanguageManager::useSystemLanguage() {
-  const QString systemLanguage = normalizeLanguageCode(systemLanguageCode());
-  const bool changed =
-      !m_followsSystemLanguage || m_currentLanguage != systemLanguage;
-  m_followsSystemLanguage = true;
-  applyLanguage(systemLanguage);
-
-  QSettings settings("ro-asd", "ro-screenshot");
-  settings.setValue("General/FollowSystemLanguage", true);
-  settings.remove("General/LanguageOverride");
-  settings.remove("General/Language");
-
-  if (changed) {
-    emit currentLanguageChanged();
-  }
 }
 
 QString
@@ -114,22 +55,17 @@ LanguageManager::displayNameForLanguage(const QString &languageCode) const {
   return languageCode;
 }
 
-QString LanguageManager::normalizeLanguageCode(const QString &code) const {
-  QString lower = code.trimmed().toLower();
-  if (lower.contains('_')) {
-    lower = lower.section('_', 0, 0);
-  } else if (lower.contains('-')) {
-    lower = lower.section('-', 0, 0);
-  }
-
-  if (isSupported(lower)) {
-    return lower;
-  }
-  return "en";
-}
-
 QString LanguageManager::systemLanguageCode() const {
-  return QLocale::system().name().section('_', 0, 0).toLower();
+  // uiLanguages() honours the ordered KDE/LANGUAGE list (e.g. "tr:en_US"), not
+  // only LANG; the first language we have a translation for wins.
+  for (const QString &language : QLocale::system().uiLanguages()) {
+    QString code = language.trimmed().toLower();
+    code = code.section('-', 0, 0).section('_', 0, 0);
+    if (isSupported(code)) {
+      return code;
+    }
+  }
+  return QStringLiteral("en");
 }
 
 void LanguageManager::applyLanguage(const QString &code) {

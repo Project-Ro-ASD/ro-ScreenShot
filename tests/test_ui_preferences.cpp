@@ -14,7 +14,7 @@ private slots:
   void init();
   void defaults();
   void persistAndRestore();
-  void normalizesInvalidMode();
+  void ignoresStoredThemeMode();
   void sidebarPreference();
   void resetToDefaults();
 };
@@ -35,41 +35,40 @@ void TestUiPreferences::defaults() {
 
   QVERIFY(preferences.themeMode() == QStringLiteral("light") ||
           preferences.themeMode() == QStringLiteral("dark"));
-  QCOMPARE(preferences.availableThemeModes().size(), 2);
-  QCOMPARE(preferences.availableThemeModes()
-               .first()
-               .toMap()
-               .value(QStringLiteral("code"))
-               .toString(),
-           QStringLiteral("light"));
   QCOMPARE(preferences.isSidebarCollapsed(), false);
 }
 
 void TestUiPreferences::persistAndRestore() {
   {
     UiPreferencesManager preferences;
-    QSignalSpy themeSpy(&preferences, &UiPreferencesManager::themeModeChanged);
     QSignalSpy sidebarSpy(&preferences,
                           &UiPreferencesManager::sidebarCollapsedChanged);
 
-    preferences.setThemeMode(QStringLiteral("dark"));
     preferences.setSidebarCollapsed(true);
 
-    QCOMPARE(themeSpy.count(), 1);
     QCOMPARE(sidebarSpy.count(), 1);
   }
 
   UiPreferencesManager reloadedPreferences;
-  QCOMPARE(reloadedPreferences.themeMode(), QStringLiteral("dark"));
   QCOMPARE(reloadedPreferences.isSidebarCollapsed(), true);
 }
 
-void TestUiPreferences::normalizesInvalidMode() {
-  UiPreferencesManager preferences;
+void TestUiPreferences::ignoresStoredThemeMode() {
+  // A theme saved by an older version must not override the system scheme.
+  const QString systemMode = UiPreferencesManager().themeMode();
+  const QString otherMode = systemMode == QStringLiteral("dark")
+                                ? QStringLiteral("light")
+                                : QStringLiteral("dark");
+  {
+    QSettings settings;
+    settings.setValue(QStringLiteral("ui/themeMode"), otherMode);
+    settings.sync();
+  }
 
-  preferences.setThemeMode(QStringLiteral("midnight"));
-  QVERIFY(preferences.themeMode() == QStringLiteral("light") ||
-          preferences.themeMode() == QStringLiteral("dark"));
+  UiPreferencesManager preferences;
+  QCOMPARE(preferences.themeMode(), systemMode);
+  QSettings settings;
+  QVERIFY(!settings.contains(QStringLiteral("ui/themeMode")));
 }
 
 void TestUiPreferences::sidebarPreference() {
@@ -89,7 +88,6 @@ void TestUiPreferences::sidebarPreference() {
 void TestUiPreferences::resetToDefaults() {
   UiPreferencesManager preferences;
 
-  preferences.setThemeMode(QStringLiteral("dark"));
   preferences.setSidebarCollapsed(true);
   preferences.resetToDefaults();
   QVERIFY(preferences.themeMode() == QStringLiteral("light") ||
