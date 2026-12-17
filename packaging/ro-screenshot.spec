@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           ro-screenshot
-Version:        1.0.0
+Version:        1.0.1
 Release:        1%{?dist}
 Summary:        Screenshot capture, annotation and library application for Ro-ASD
 License:        GPL-3.0-or-later
@@ -81,5 +81,8 @@ ctest --test-dir %{__cmake_builddir} --output-on-failure --timeout 300 $skip
 %{_metainfodir}/org.ro_asd.ro_screenshot.metainfo.xml
 
 %changelog
+* Thu Dec 17 2026 Project Ro-ASD <noreply@ro-asd.org> - 1.0.1-1
+- Display name follows the system language: Screenshot / Ekran Görüntüsü
+
 * Tue Dec 15 2026 Project Ro-ASD <noreply@ro-asd.org> - 1.0.0-1
 - First Ro-ASD package
