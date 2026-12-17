@@ -8,6 +8,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QProcess>
 #include <QUrl>
 
@@ -151,7 +152,7 @@ void DesktopFeedback::notify(const QString &summary, const QString &body,
   // Önceki bildirim hâlâ açıksa onun yerine geçer; kapanmışsa sunucu yeni
   // kimlik verir.
   const QDBusPendingCall call = notificationService.asyncCall(
-      QStringLiteral("Notify"), QStringLiteral("ro-ScreenShot"),
+      QStringLiteral("Notify"), QGuiApplication::applicationDisplayName(),
       m_lastNotificationId, QString::fromLatin1(desktopEntry), summary, body,
       actions, hints, timeoutMs);
   auto *watcher = new QDBusPendingCallWatcher(call, this);

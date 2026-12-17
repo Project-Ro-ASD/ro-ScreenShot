@@ -103,6 +103,8 @@ add_ro_test(test_multi_monitor_geometry test_multi_monitor_geometry.cpp)
 add_ro_test(test_safe_image_io test_safe_image_io.cpp)
 add_ro_test(test_portal_backend test_portal_backend.cpp)
 add_ro_test(test_shortcuts_and_advanced test_shortcuts_and_advanced.cpp)
+target_compile_definitions(test_shortcuts_and_advanced PRIVATE
+    RO_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_ro_test(test_cli_dbus test_cli_dbus.cpp)
 add_ro_test(test_innovations test_innovations.cpp)
 

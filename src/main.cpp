@@ -52,7 +52,10 @@ int main(int argc, char *argv[]) {
     QQuickStyle::setStyle(QStringLiteral("Material"));
   QGuiApplication app(argc, argv);
   app.setApplicationName("ro-screenshot");
-  app.setApplicationDisplayName("ro-ScreenShot");
+  // Kullanıcıya görünen ad; çeviri yüklendikten sonra sistem diline göre
+  // yeniden ayarlanır (Ekran Görüntüsü / Screenshot). Kimlik ve ayar yolu
+  // "ro-screenshot" olarak kalır.
+  app.setApplicationDisplayName(QStringLiteral("Screenshot"));
   app.setOrganizationName("ro-asd");
   app.setOrganizationDomain("ro-asd.org");
   app.setApplicationVersion(QStringLiteral(RO_SCREENSHOT_VERSION));
@@ -308,6 +311,15 @@ int main(int argc, char *argv[]) {
   LanguageManager languageManager(&app, &engine, &translator);
   qmlRegisterSingletonInstance("ro_screenshot", 1, 0, "LanguageManager",
                                &languageManager);
+  // Görünen ad ana pencere başlığıyla aynı çeviriyi kullanır ve dil
+  // değiştiğinde güncellenir.
+  const auto updateDisplayName = [&app]() {
+    app.setApplicationDisplayName(
+        QCoreApplication::translate("MainHub", "Screenshot"));
+  };
+  updateDisplayName();
+  QObject::connect(&languageManager, &LanguageManager::currentLanguageChanged,
+                   &app, updateDisplayName);
 
   UiPreferencesManager uiPreferencesManager;
   qmlRegisterSingletonInstance("ro_screenshot", 1, 0, "UiPreferencesManager",
