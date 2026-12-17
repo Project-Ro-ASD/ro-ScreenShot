@@ -805,8 +805,10 @@
         </message>
         <message>
             <location filename="../src/ui/qml/MainHub.qml" line="14" />
-            <source>ro-ScreenShot</source>
-            <translation>ro-ScreenShot</translation>
+            <location filename="../src/ui/qml/MainHub.qml" line="122" />
+            <location filename="../src/main.cpp" line="315" />
+            <source>Screenshot</source>
+            <translation>Bildschirmfoto</translation>
         </message>
         <message>
             <location filename="../src/ui/qml/MainHub.qml" line="106" />
