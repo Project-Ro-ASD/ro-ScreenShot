@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           ro-screenshot
-Version:        1.0.1
+Version:        1.0.2
 Release:        1%{?dist}
 Summary:        Screenshot capture, annotation and library application for Ro-ASD
 License:        GPL-3.0-or-later
@@ -83,6 +83,11 @@ ctest --test-dir %{__cmake_builddir} --output-on-failure --timeout 300 $skip
 %{_metainfodir}/org.ro_asd.ro_screenshot.metainfo.xml
 
 %changelog
+* Tue Dec 22 2026 Project Ro-ASD <noreply@ro-asd.org> - 1.0.2-1
+- Fix a crash when the tray instance was asked to open the library or settings, or to quit
+- Remove the desktop portal's own copy of each capture
+- One notification per capture; language and light/dark theme follow the system
+
 * Thu Dec 17 2026 Project Ro-ASD <noreply@ro-asd.org> - 1.0.1-1
 - Display name follows the system language: Screenshot / Ekran Görüntüsü
 

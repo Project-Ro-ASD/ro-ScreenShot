@@ -21,4 +21,4 @@ A clear and concise description of what you expected to happen.
 - OS: Fedora 44+ / Linux
 - Desktop Environment / Compositor: KDE Plasma 6 / GNOME / Hyprland / Sway
 - Display Server: Wayland / X11
-- Ro-ScreenShot Version: 1.0.1
+- Ro-ScreenShot Version: 1.0.2

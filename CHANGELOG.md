@@ -5,11 +5,15 @@ All notable changes to **Ro-ScreenShot** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.0.2] - 2026-12-22
 
 ### Fixed
 - Crash when the library, the settings or quit was requested over D-Bus (for example while the app sat in the tray).
 - Every capture was stored twice: the desktop portal's own file is now removed once the image has been read.
+
+### Changed
+- One notification per capture; the previous one no longer appears in the next capture.
+- Language and light/dark theme always follow the system; their selectors were removed.
 
 ## [1.0.1] - 2026-12-17
 
