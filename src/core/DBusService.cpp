@@ -6,8 +6,10 @@ namespace ro_screenshot {
 
 DBusAdaptor::DBusAdaptor(CaptureEngine *engine, QObject *parent)
     : QDBusAbstractAdaptor(parent), m_engine(engine) {
-  setAutoRelaySignals(true);
-
+  // Do not enable setAutoRelaySignals(): DBusService forwards the adaptor's
+  // open/quit signals to its own signals of the same name, and relaying those
+  // back here would recurse until the stack overflows. Signals emitted by the
+  // adaptor itself reach D-Bus without relaying.
   if (m_engine) {
     connect(m_engine, &CaptureEngine::captureSuccess, this,
             [this](const QString &filePath, const QString &fileName,

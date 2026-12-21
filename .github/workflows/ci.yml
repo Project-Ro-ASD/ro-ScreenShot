@@ -63,6 +63,7 @@ jobs:
             qt6-qtmultimedia-devel \
             qt6-qtsvg-devel \
             qt6-qtimageformats \
+            dbus-daemon \
             shadow-utils \
             util-linux \
             clang-tools-extra \

@@ -21,6 +21,8 @@ BuildRequires:  appstream
 # %%check: the test suite runs headless; WebP export needs the image format plugins.
 BuildRequires:  qt6-qtbase-gui
 BuildRequires:  qt6-qtimageformats
+# %%check: dbus-run-session gives the D-Bus tests a private session bus.
+BuildRequires:  dbus-daemon
 
 # QML modules are loaded at run time, so RPM cannot detect them.
 Requires:       qt6-qtdeclarative%{?_isa}

@@ -5,6 +5,7 @@
 #include <QDBusInterface>
 #include <QDBusObjectPath>
 #include <QDBusPendingCallWatcher>
+#include <QDateTime>
 #include <QObject>
 #include <QTimer>
 
@@ -36,9 +37,11 @@ private:
   bool connectPortalResponse(const QString &path);
   void disconnectPortalResponse();
   void cleanupPendingCall();
+  void removePortalFile(const QString &path) const;
 
   bool m_isCapturing{false};
   CaptureMode m_currentMode{CaptureMode::Region};
+  QDateTime m_captureStartedAt;
   QString m_pendingPortalRequestPath;
   QString m_parentWindowHandle;
   QDBusPendingCallWatcher *m_activeWatcher{nullptr};
