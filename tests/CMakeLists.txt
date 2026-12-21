@@ -76,6 +76,14 @@ set(RO_COMMON_TEST_SOURCES
     ${CMAKE_SOURCE_DIR}/src/core/advanced/LivePresentationOverlay.cpp
 )
 
+# Tests that talk to D-Bus get a private session bus, never the developer's own.
+# Without dbus-run-session they skip the parts that need a bus.
+find_program(DBUS_RUN_SESSION dbus-run-session)
+set(RO_PRIVATE_BUS "")
+if(DBUS_RUN_SESSION)
+    set(RO_PRIVATE_BUS ${DBUS_RUN_SESSION} --)
+endif()
+
 macro(add_ro_test TEST_NAME TEST_SOURCE)
     add_executable(${TEST_NAME}
         ${TEST_SOURCE}
@@ -92,7 +100,7 @@ macro(add_ro_test TEST_NAME TEST_SOURCE)
         Qt6::Multimedia
         Qt6::Test
     )
-    add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME})
+    add_test(NAME ${TEST_NAME} COMMAND ${ARGN} $<TARGET_FILE:${TEST_NAME}>)
 endmacro()
 
 add_ro_test(test_settings test_settings.cpp)
@@ -103,7 +111,10 @@ add_ro_test(test_multi_monitor_geometry test_multi_monitor_geometry.cpp)
 add_ro_test(test_safe_image_io test_safe_image_io.cpp)
 add_ro_test(test_portal_backend test_portal_backend.cpp)
 add_ro_test(test_shortcuts_and_advanced test_shortcuts_and_advanced.cpp)
-add_ro_test(test_cli_dbus test_cli_dbus.cpp)
+target_compile_definitions(test_shortcuts_and_advanced PRIVATE
+    RO_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+add_ro_test(test_cli_dbus test_cli_dbus.cpp ${RO_PRIVATE_BUS})
+add_ro_test(test_portal_file test_portal_file.cpp ${RO_PRIVATE_BUS})
 add_ro_test(test_innovations test_innovations.cpp)
 
 find_package(Qt6 REQUIRED COMPONENTS QuickTest QuickControls2)

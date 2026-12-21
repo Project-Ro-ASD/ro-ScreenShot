@@ -1,4 +1,5 @@
 #include "ShortcutManager.hpp"
+#include <QGuiApplication>
 
 namespace ro_screenshot {
 
@@ -202,7 +203,8 @@ QString ShortcutManager::generateKdeShortcutsConfig() const {
   QString out;
   out += QStringLiteral("# KDE kglobalshortcutsrc snippet for ro-ScreenShot\n");
   out += QStringLiteral("[org.ro_asd.ro_screenshot.desktop]\n");
-  out += QStringLiteral("_k_friendly_name=ro-ScreenShot\n");
+  const QString friendlyName = QGuiApplication::applicationDisplayName();
+  out += QStringLiteral("_k_friendly_name=") + friendlyName + '\n';
 
   const auto mapActionToCli = [](ShortcutAction action) -> QString {
     switch (action) {

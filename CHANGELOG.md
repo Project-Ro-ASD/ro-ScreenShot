@@ -5,6 +5,17 @@ All notable changes to **Ro-ScreenShot** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- Crash when the library, the settings or quit was requested over D-Bus (for example while the app sat in the tray).
+- Every capture was stored twice: the desktop portal's own file is now removed once the image has been read.
+
+## [1.0.1] - 2026-12-17
+
+### Changed
+- Display name follows the system language: Screenshot / Ekran Görüntüsü.
+
 ## [1.0.0] - 2026-09-02
 
 ### Added

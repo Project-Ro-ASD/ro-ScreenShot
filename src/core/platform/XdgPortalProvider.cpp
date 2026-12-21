@@ -4,6 +4,8 @@
 #include <QDBusInterface>
 #include <QDBusMessage>
 #include <QDBusPendingReply>
+#include <QDebug>
+#include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QUrl>
@@ -67,6 +69,7 @@ void XdgPortalProvider::capture(CaptureMode mode,
 
   m_isCapturing = true;
   m_currentMode = mode;
+  m_captureStartedAt = QDateTime::currentDateTimeUtc();
   emit captureStarted(mode);
 
   QVariantMap options = userOptions;
@@ -271,7 +274,24 @@ void XdgPortalProvider::handlePortalResponse(uint response,
     return;
   }
 
+  // The image is in memory now and CaptureEngine saves its own copy.
+  removePortalFile(localPath);
+
   emit captureReady(image, image.rect());
+}
+
+void XdgPortalProvider::removePortalFile(const QString &path) const {
+  // Only delete the file the portal wrote for this request, never a file that
+  // was already there. The margin covers coarse file system timestamps.
+  constexpr qint64 timestampMarginSecs = 2;
+  const QFileInfo info(path);
+  if (!info.isFile() || info.isSymLink() || !m_captureStartedAt.isValid() ||
+      info.lastModified() < m_captureStartedAt.addSecs(-timestampMarginSecs)) {
+    return;
+  }
+  if (!QFile::remove(path)) {
+    qWarning().noquote() << "[portal] could not remove temporary file" << path;
+  }
 }
 
 } // namespace ro_screenshot

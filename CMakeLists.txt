@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 
 project(ro-screenshot
-    VERSION 1.0.0
+    VERSION 1.0.1
     DESCRIPTION "Modern Linux & Wayland Screen Capture & Gallery Tool"
     HOMEPAGE_URL "https://github.com/Project-Ro-ASD/Ro-ScreenShot"
     LANGUAGES CXX

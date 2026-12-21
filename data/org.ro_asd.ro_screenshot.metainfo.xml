@@ -1,17 +1,18 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
   <id>org.ro_asd.ro_screenshot</id>
-  <name>ro-ScreenShot</name>
+  <name>Screenshot</name>
+  <name xml:lang="tr">Ekran Görüntüsü</name>
   <summary>Take, annotate and organize screenshots</summary>
   <summary xml:lang="tr">Ekran görüntüsü al, düzenle ve düzenli tut</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
   <description>
-    <p>ro-ScreenShot is the screenshot application of Ro-ASD. Capture a region,
+    <p>Screenshot (ro-ScreenShot) is the screenshot application of Ro-ASD. Capture a region,
     a window or the whole screen, mark up the result and keep every shot in a
     searchable local library. Captures go through the desktop portal on
     Wayland, and your files stay on your computer.</p>
-    <p xml:lang="tr">ro-ScreenShot, Ro-ASD'nin ekran görüntüsü uygulamasıdır.
+    <p xml:lang="tr">Ekran Görüntüsü (ro-ScreenShot), Ro-ASD'nin ekran görüntüsü uygulamasıdır.
     Bir bölgeyi, bir pencereyi ya da tüm ekranı yakalayın, görüntünün üzerine
     not alın ve tüm yakalamaları aranabilir yerel bir kütüphanede saklayın.
     Wayland'de yakalama masaüstü portalı üzerinden yapılır; dosyalarınız
@@ -32,6 +33,7 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.0.1" date="2026-12-17"/>
     <release version="1.0.0" date="2026-12-15"/>
   </releases>
 </component>

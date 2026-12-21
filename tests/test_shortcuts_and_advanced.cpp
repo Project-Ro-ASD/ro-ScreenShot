@@ -10,8 +10,20 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTranslator>
 
 using namespace ro_screenshot;
+
+namespace {
+QString translatedAppName(const QString &language) {
+  QTranslator translator;
+  const QString dir = QStringLiteral(RO_SOURCE_DIR "/i18n/");
+  if (!translator.load(dir + "ro-screenshot_" + language + ".qm")) {
+    return {};
+  }
+  return translator.translate("MainHub", "Screenshot");
+}
+} // namespace
 
 class TestShortcutsAndAdvanced : public QObject {
   Q_OBJECT
@@ -110,6 +122,26 @@ private slots:
     QVERIFY(store.retrieveSecret(service, account).isEmpty());
   }
 
+  void testApplicationDisplayNameTranslations() {
+    QCOMPARE(translatedAppName("tr"), QString("Ekran Görüntüsü"));
+    QCOMPARE(translatedAppName("en"), QString("Screenshot"));
+    QCOMPARE(translatedAppName("de"), QString("Bildschirmfoto"));
+    QCOMPARE(translatedAppName("es"), QString("Captura de pantalla"));
+  }
+
+  void testDesktopEntryDisplayName() {
+    QFile entry(RO_SOURCE_DIR "/data/org.ro_asd.ro_screenshot.desktop");
+    QVERIFY(entry.open(QIODevice::ReadOnly | QIODevice::Text));
+    const QString content = QString::fromUtf8(entry.readAll());
+    const QString mainEntry = content.section("\n\n", 0, 0);
+    QVERIFY(mainEntry.contains("\nName=Screenshot\n"));
+    QVERIFY(mainEntry.contains("\nName[tr]=Ekran Görüntüsü\n"));
+    // Eski marka adı aramada bulunmaya devam eder.
+    QVERIFY(mainEntry.contains("Keywords=ro-ScreenShot;"));
+    QVERIFY(mainEntry.contains("Keywords[tr]=ro-ScreenShot;"));
+    QVERIFY(mainEntry.contains("\nExec=ro-screenshot\n"));
+  }
+
   void testAutostartManager() {
     AutostartManager autostart;
     const QString path = autostart.autostartFilePath();
@@ -118,6 +150,15 @@ private slots:
     QVERIFY(autostart.setAutostartEnabled(true));
     QVERIFY(autostart.isAutostartEnabled());
     QVERIFY(QFile::exists(path));
+    {
+      QFile entry(path);
+      QVERIFY(entry.open(QIODevice::ReadOnly | QIODevice::Text));
+      const QString content = QString::fromUtf8(entry.readAll());
+      // Görünen ad işlevseldir; "ro-" takısı komut ve kimlikte kalır.
+      QVERIFY(content.contains("\nName=Screenshot\n"));
+      QVERIFY(content.contains("\nName[tr]=Ekran Görüntüsü\n"));
+      QVERIFY(content.contains("Exec=ro-screenshot --tray"));
+    }
 
     QVERIFY(autostart.setAutostartEnabled(false));
     QVERIFY(!autostart.isAutostartEnabled());

@@ -40,7 +40,9 @@ bool AutostartManager::setAutostartEnabled(bool enabled) {
   QTextStream out(&file);
   out << "[Desktop Entry]\n";
   out << "Type=Application\n";
-  out << "Name=ro-ScreenShot\n";
+  // Kullanıcıya görünen ad işlevseldir ve sistem diline göre gösterilir.
+  out << "Name=Screenshot\n";
+  out << "Name[tr]=Ekran Görüntüsü\n";
   out << "Comment=Modern Linux & Wayland Screen Capture Tool\n";
   out << "Exec=ro-screenshot --tray\n";
   out << "Icon=org.ro_asd.ro_screenshot\n";

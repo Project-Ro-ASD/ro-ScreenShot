@@ -4,6 +4,7 @@
 #include "core/SettingsManager.hpp"
 #include <QDBusConnection>
 #include <QDBusInterface>
+#include <QDBusMessage>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -41,6 +42,84 @@ private slots:
     QCOMPARE(setSpy.count(), 1);
   }
 
+  void testOpenAndQuitRequestsAreForwardedOnce_data() {
+    QTest::addColumn<QString>("method");
+    QTest::newRow("OpenLibrary") << QStringLiteral("OpenLibrary");
+    QTest::newRow("OpenSettings") << QStringLiteral("OpenSettings");
+    QTest::newRow("Quit") << QStringLiteral("Quit");
+  }
+
+  // Regression: relayed signals used to recurse until the stack overflowed.
+  void testOpenAndQuitRequestsAreForwardedOnce() {
+    QFETCH(QString, method);
+    SettingsManager settings;
+    LibraryManager library(&settings);
+    CaptureEngine engine(&settings, &library);
+    DBusService service(&engine);
+    if (!QDBusConnection::sessionBus().isConnected()) {
+      QSKIP("No session bus");
+    }
+    QVERIFY(service.registerService());
+
+    QSignalSpy librarySpy(&service, &DBusService::openLibraryRequested);
+    QSignalSpy settingsSpy(&service, &DBusService::openSettingsRequested);
+    QSignalSpy quitSpy(&service, &DBusService::quitRequested);
+
+    QDBusConnection client = QDBusConnection::connectToBus(
+        QDBusConnection::SessionBus, QStringLiteral("test-client"));
+    QVERIFY(client.send(QDBusMessage::createMethodCall(
+        QStringLiteral("org.ro_asd.ScreenShot"),
+        QStringLiteral("/org/ro_asd/ScreenShot"),
+        QStringLiteral("org.ro_asd.ScreenShot"), method)));
+
+    QTRY_COMPARE(librarySpy.count() + settingsSpy.count() + quitSpy.count(), 1);
+    QCOMPARE(librarySpy.count(), method == QStringLiteral("OpenLibrary"));
+    QCOMPARE(settingsSpy.count(), method == QStringLiteral("OpenSettings"));
+    QCOMPARE(quitSpy.count(), method == QStringLiteral("Quit"));
+    service.unregisterService();
+  }
+
+  void testCaptureSignalsReachDBus() {
+    SettingsManager settings;
+    LibraryManager library(&settings);
+    CaptureEngine engine(&settings, &library);
+    DBusService service(&engine);
+    if (!QDBusConnection::sessionBus().isConnected()) {
+      QSKIP("No session bus");
+    }
+    QVERIFY(service.registerService());
+
+    QDBusConnection client = QDBusConnection::connectToBus(
+        QDBusConnection::SessionBus, QStringLiteral("test-client"));
+    for (const QString &name :
+         {QStringLiteral("CaptureCompleted"), QStringLiteral("CaptureFailed"),
+          QStringLiteral("CaptureCancelled")}) {
+      QVERIFY(client.connect(QStringLiteral("org.ro_asd.ScreenShot"),
+                             QStringLiteral("/org/ro_asd/ScreenShot"),
+                             QStringLiteral("org.ro_asd.ScreenShot"), name,
+                             this, SLOT(recordSignal(QDBusMessage))));
+    }
+    m_received.clear();
+
+    emit engine.captureSuccess(QStringLiteral("/tmp/a.png"),
+                               QStringLiteral("a.png"), true, false);
+    emit engine.captureErrorCode(QStringLiteral("failed"),
+                                 CaptureErrorCode::Timeout);
+    emit engine.captureCancelled();
+
+    QTRY_COMPARE(m_received.size(), 3);
+    QCOMPARE(m_received.at(0).member(), QStringLiteral("CaptureCompleted"));
+    QCOMPARE(m_received.at(0).arguments(),
+             (QVariantList{QStringLiteral("/tmp/a.png"),
+                           QStringLiteral("a.png"), true, false}));
+    QCOMPARE(m_received.at(1).member(), QStringLiteral("CaptureFailed"));
+    QCOMPARE(m_received.at(1).arguments(),
+             (QVariantList{QStringLiteral("failed"),
+                           static_cast<int>(CaptureErrorCode::Timeout)}));
+    QCOMPARE(m_received.at(2).member(), QStringLiteral("CaptureCancelled"));
+    service.unregisterService();
+  }
+
   void testCaptureEngineColorExtraction() {
     QTemporaryDir tempDir;
     QVERIFY(tempDir.isValid());
@@ -55,6 +134,12 @@ private slots:
     QVERIFY(engine.colorAtFormat(10, 10, "HSL").isEmpty());
     QVERIFY(!engine.copyColorAt(10, 10));
   }
+
+public slots:
+  void recordSignal(const QDBusMessage &message) { m_received << message; }
+
+private:
+  QList<QDBusMessage> m_received;
 };
 
 QTEST_MAIN(TestCliDBus)

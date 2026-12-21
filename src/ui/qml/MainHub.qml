@@ -11,7 +11,7 @@ ApplicationWindow {
     height: 760
     minimumWidth: 820
     minimumHeight: 600
-    title: qsTr("ro-ScreenShot")
+    title: qsTr("Screenshot")
 
     property int currentTab: 0
     readonly property bool hasUiPreferences: UiPreferencesManager !== null
@@ -119,7 +119,7 @@ ApplicationWindow {
                     Layout.preferredHeight: 24
                 }
                 Text {
-                    text: "ro-ScreenShot"
+                    text: qsTr("Screenshot")
                     color: paletteColors.text
                     font.pixelSize: 15
                     font.weight: Font.DemiBold
