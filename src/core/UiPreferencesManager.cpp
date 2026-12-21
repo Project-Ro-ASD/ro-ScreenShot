@@ -10,29 +10,6 @@
 #include <cmath>
 
 namespace ro_screenshot {
-namespace {
-
-struct ThemeModeEntry {
-  const char *code;
-};
-
-constexpr ThemeModeEntry kThemeModes[] = {
-    {"light"},
-    {"dark"},
-};
-
-QString themeModeLabel(const QString &code) {
-  if (code == QStringLiteral("light")) {
-    return QCoreApplication::translate("UiPreferencesManager", "Light");
-  }
-  if (code == QStringLiteral("dark")) {
-    return QCoreApplication::translate("UiPreferencesManager", "Dark");
-  }
-  return code;
-}
-
-} // namespace
-
 UiPreferencesManager::UiPreferencesManager(QObject *parent) : QObject(parent) {
   m_systemDarkMode = detectSystemDarkMode();
 #if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
@@ -48,16 +25,16 @@ UiPreferencesManager::UiPreferencesManager(QObject *parent) : QObject(parent) {
 
               m_systemDarkMode = systemDarkMode;
               m_themeMode = systemThemeMode();
-              persistValue(QStringLiteral("ui/themeMode"), m_themeMode);
               emit themeModeChanged();
             });
   }
 #endif
 
+  m_themeMode = systemThemeMode();
+
   QSettings settings;
-  const QString savedThemeMode =
-      settings.value(QStringLiteral("ui/themeMode")).toString();
-  m_themeMode = normalizeThemeMode(savedThemeMode);
+  // Older versions stored the theme once and then ignored the system.
+  settings.remove(QStringLiteral("ui/themeMode"));
   m_sidebarCollapsed =
       settings.value(QStringLiteral("ui/sidebarCollapsed"), false).toBool();
 }
@@ -83,29 +60,6 @@ bool UiPreferencesManager::isSidebarCollapsed() const {
   return m_sidebarCollapsed;
 }
 
-QVariantList UiPreferencesManager::availableThemeModes() const {
-  QVariantList modes;
-  for (const auto &entry : kThemeModes) {
-    const QString code = QString::fromLatin1(entry.code);
-    QVariantMap mode;
-    mode.insert(QStringLiteral("code"), code);
-    mode.insert(QStringLiteral("label"), themeModeLabel(code));
-    modes.append(mode);
-  }
-  return modes;
-}
-
-void UiPreferencesManager::setThemeMode(const QString &themeMode) {
-  const QString normalizedThemeMode = normalizeThemeMode(themeMode);
-  if (normalizedThemeMode == m_themeMode) {
-    return;
-  }
-
-  m_themeMode = normalizedThemeMode;
-  persistValue(QStringLiteral("ui/themeMode"), m_themeMode);
-  emit themeModeChanged();
-}
-
 void UiPreferencesManager::setSidebarCollapsed(bool collapsed) {
   if (m_sidebarCollapsed == collapsed) {
     return;
@@ -120,22 +74,7 @@ void UiPreferencesManager::toggleSidebar() {
   setSidebarCollapsed(!m_sidebarCollapsed);
 }
 
-void UiPreferencesManager::resetToDefaults() {
-  setThemeMode(systemThemeMode());
-  setSidebarCollapsed(false);
-}
-
-QString
-UiPreferencesManager::normalizeThemeMode(const QString &themeMode) const {
-  const QString normalizedThemeMode = themeMode.trimmed().toLower();
-  for (const auto &entry : kThemeModes) {
-    if (normalizedThemeMode == QLatin1String(entry.code)) {
-      return normalizedThemeMode;
-    }
-  }
-
-  return systemThemeMode();
-}
+void UiPreferencesManager::resetToDefaults() { setSidebarCollapsed(false); }
 
 bool UiPreferencesManager::detectSystemDarkMode() const {
   auto *guiApplication =

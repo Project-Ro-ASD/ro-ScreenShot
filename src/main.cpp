@@ -361,10 +361,13 @@ int main(int argc, char *argv[]) {
 
   // Hide UI on capture
   QObject::connect(&captureEngine, &CaptureEngine::captureUiShouldHide, &app,
-                   [mainWindow]() {
+                   [mainWindow, &desktopFeedback]() {
                      if (mainWindow) {
                        mainWindow->hide();
                      }
+                     // The previous capture's notification must not end up
+                     // in the next screenshot.
+                     desktopFeedback.closeLastNotification();
                    });
 
   // Output handling for stdout and JSON
@@ -466,29 +469,18 @@ int main(int argc, char *argv[]) {
                      }
                    });
 
-  // Floating Thumbnail Toast Component
-  QQmlComponent toastComponent(&engine, "ro_screenshot", "FloatingThumbnail");
-  QObject *toastObject = nullptr;
-
+  // One notification per capture: the desktop (Plasma) notification, which
+  // already shows a preview of the file. It is sent only after the image has
+  // been taken, so it can never appear in the capture itself.
   QObject::connect(
       &captureEngine, &CaptureEngine::captureSuccess, &app,
-      [&toastComponent, &toastObject, &settingsManager, &desktopFeedback](
+      [&settingsManager, &desktopFeedback](
           const QString &path, const QString &name, bool saved, bool copied) {
         if (settingsManager.showNotification()) {
           desktopFeedback.showCaptureSuccess(path, name, saved, copied);
         }
         if (settingsManager.playShutterSound()) {
           desktopFeedback.playShutter();
-        }
-        if (settingsManager.showFloatingThumbnail()) {
-          if (!toastObject) {
-            toastObject = toastComponent.create();
-          }
-          if (toastObject) {
-            QMetaObject::invokeMethod(toastObject, "showToast",
-                                      Q_ARG(QVariant, path),
-                                      Q_ARG(QVariant, name));
-          }
         }
       });
 

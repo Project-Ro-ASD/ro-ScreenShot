@@ -141,19 +141,6 @@ ApplicationWindow {
                     color: paletteColors.textMuted
                     font.pixelSize: 12
                 }
-                AccessibleIconButton {
-                    iconSource: "qrc:/qt/qml/ro_screenshot/assets/icon-theme.svg"
-                    tooltipText: qsTr("Change theme")
-                    colors: paletteColors
-                    onClicked: {
-                        var modes = UiPreferencesManager.availableThemeModes;
-                        for (var i = 0; i < modes.length; ++i)
-                            if (modes[i].code === UiPreferencesManager.themeMode) {
-                                UiPreferencesManager.setThemeMode(modes[(i + 1) % modes.length].code);
-                                return;
-                            }
-                    }
-                }
             }
         }
 
