@@ -38,6 +38,7 @@
 #include <QQmlError>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QStandardPaths>
 #include <QTimer>
 #include <QTranslator>
 #include <QUrl>
@@ -49,7 +50,18 @@ int main(int argc, char *argv[]) {
   // Silence verbose Qt internal framework info logs
   QLoggingCategory::setFilterRules(
       QStringLiteral("qt.multimedia.ffmpeg*=false\n"
-                     "qt.multimedia*=false"));
+                     "qt.multimedia*=false\n"
+                     "qt.qpa.services.info=false"));
+
+  // The application only uses Qt Multimedia for QSoundEffect. Loading its
+  // FFmpeg plugin probes every hardware video device, which makes
+  // libvdpau print a driver error on systems without the NVIDIA VDPAU driver.
+  if (qEnvironmentVariableIsEmpty("QT_FFMPEG_DECODING_HW_DEVICE_TYPES")) {
+    qputenv("QT_FFMPEG_DECODING_HW_DEVICE_TYPES", QByteArrayLiteral(","));
+  }
+  if (qEnvironmentVariableIsEmpty("QT_FFMPEG_ENCODING_HW_DEVICE_TYPES")) {
+    qputenv("QT_FFMPEG_ENCODING_HW_DEVICE_TYPES", QByteArrayLiteral(","));
+  }
 
   if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE"))
     QQuickStyle::setStyle(QStringLiteral("Material"));
@@ -62,9 +74,15 @@ int main(int argc, char *argv[]) {
   app.setOrganizationName("ro-asd");
   app.setOrganizationDomain("ro-asd.org");
   app.setApplicationVersion(QStringLiteral(RO_SCREENSHOT_VERSION));
-  // Wayland matches the window to the .desktop entry (taskbar icon, name).
-  QGuiApplication::setDesktopFileName(
-      QStringLiteral("org.ro_asd.ro_screenshot"));
+  // Wayland matches the window to the .desktop entry (taskbar icon, name) and
+  // xdg-desktop-portal uses it to identify the application. An uninstalled
+  // build has no entry yet, so skip it rather than failing host registration.
+  const QString desktopFileName = QStringLiteral("org.ro_asd.ro_screenshot");
+  if (!QStandardPaths::locate(QStandardPaths::ApplicationsLocation,
+                              desktopFileName + QStringLiteral(".desktop"))
+           .isEmpty()) {
+    QGuiApplication::setDesktopFileName(desktopFileName);
+  }
 
   QCommandLineParser parser;
   parser.setApplicationDescription(
