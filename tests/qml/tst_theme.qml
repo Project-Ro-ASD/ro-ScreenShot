@@ -29,15 +29,20 @@ TestCase {
     function test_softwareIcon() {
         tryCompare(icon, "status", Image.Ready);
         const pixels = grabImage(icon);
-        let tinted = false;
+        let tintedPixels = 0;
         for (let x = 0; x < pixels.width; ++x)
-            for (let y = 0; y < pixels.height; ++y)
-                if (Math.abs(pixels.red(x, y) / 255 - RoPalette.accent.r) < 0.25
-                        && Math.abs(pixels.green(x, y) / 255 - RoPalette.accent.g) < 0.25
-                        && Math.abs(pixels.blue(x, y) / 255 - RoPalette.accent.b) < 0.25
-                        && pixels.blue(x, y) - pixels.red(x, y) > 50)
-                    tinted = true;
-        verify(tinted, "The icon must be visible and tinted without a GPU");
+            for (let y = 0; y < pixels.height; ++y) {
+                const a = pixels.alpha(x, y);
+                const r = pixels.red(x, y);
+                const g = pixels.green(x, y);
+                const b = pixels.blue(x, y);
+                if (a > 128 && (r > 0 || g > 0 || b > 0)
+                        && Math.abs(r / 255 - RoPalette.accent.r) < 0.25
+                        && Math.abs(g / 255 - RoPalette.accent.g) < 0.25
+                        && Math.abs(b / 255 - RoPalette.accent.b) < 0.25)
+                    ++tintedPixels;
+            }
+        verify(tintedPixels > 0, "The icon must be visible and tinted without a GPU");
     }
 
     function test_paletteSwitch() {
@@ -82,9 +87,9 @@ TestCase {
         compare(motion.fast, 0);
         compare(motion.standard, 0);
         busy.isBusy = true;
-        compare(busy.opacity, 1);
+        tryCompare(busy, "opacity", 1);
         busy.isBusy = false;
-        compare(busy.opacity, 0);
+        tryCompare(busy, "opacity", 0);
         UiPreferencesManager.animationDurationFactor = 2;
         compare(motion.fast, 240);
     }

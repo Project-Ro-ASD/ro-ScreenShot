@@ -1,7 +1,11 @@
 #include <QCoreApplication>
+#include <QDir>
 #include <QSettings>
 #include <QSignalSpy>
+#include <QStandardPaths>
+#include <QTemporaryDir>
 #include <QTest>
+#include <cmath>
 
 #include "core/UiPreferencesManager.hpp"
 
@@ -10,7 +14,10 @@ using namespace ro_screenshot;
 class TestUiPreferences : public QObject {
   Q_OBJECT
 
+  QTemporaryDir m_envDir;
+
 private slots:
+  void initTestCase();
   void init();
   void defaults();
   void persistAndRestore();
@@ -19,12 +26,22 @@ private slots:
   void resetToDefaults();
 };
 
-void TestUiPreferences::init() {
+void TestUiPreferences::initTestCase() {
+  QVERIFY(m_envDir.isValid());
+  QStandardPaths::setTestModeEnabled(true);
+  const QString configDir = m_envDir.filePath(QStringLiteral("config"));
+  QVERIFY(QDir().mkpath(configDir));
+  qputenv("XDG_CONFIG_HOME", configDir.toUtf8());
+  QSettings::setDefaultFormat(QSettings::IniFormat);
+  QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, configDir);
+  QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, configDir);
   QCoreApplication::setOrganizationName(
       QStringLiteral("Project-Ro-ASD-TestSuite"));
   QCoreApplication::setApplicationName(
       QStringLiteral("ro-screenshot-ui-prefs"));
+}
 
+void TestUiPreferences::init() {
   QSettings settings;
   settings.clear();
   settings.sync();
@@ -36,6 +53,9 @@ void TestUiPreferences::defaults() {
   QVERIFY(preferences.themeMode() == QStringLiteral("light") ||
           preferences.themeMode() == QStringLiteral("dark"));
   QCOMPARE(preferences.isSidebarCollapsed(), false);
+  const qreal durationFactor = preferences.animationDurationFactor();
+  QVERIFY(std::isfinite(durationFactor));
+  QVERIFY(durationFactor >= 0.0);
 }
 
 void TestUiPreferences::persistAndRestore() {
@@ -95,6 +115,6 @@ void TestUiPreferences::resetToDefaults() {
   QCOMPARE(preferences.isSidebarCollapsed(), false);
 }
 
-QTEST_GUILESS_MAIN(TestUiPreferences)
+QTEST_MAIN(TestUiPreferences)
 
 #include "test_ui_preferences.moc"

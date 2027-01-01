@@ -1,5 +1,4 @@
 #include "core/platform/ScreenGeometryManager.hpp"
-#include <QSignalSpy>
 #include <QTest>
 
 using namespace ro_screenshot;
@@ -64,21 +63,28 @@ private slots:
   void testNegativeCoordinateMapping() {
     ScreenGeometryManager geom;
 
-    // Simulate virtual desktop with negative coordinates
-    const QRect bounds(-1920, -500, 4480, 1940);
-    // Canvas mapping: Logical screen at (-1920, 0) should map to virtual canvas
-    // (0, 500)
-    const QPoint screenPos(-1920, 0);
-    const QPoint canvasPos(screenPos.x() - bounds.x(),
-                           screenPos.y() - bounds.y());
+    const QRect bounds = geom.totalVirtualGeometry();
+    QVERIFY(bounds.isValid());
 
-    QCOMPARE(canvasPos.x(), 0);
-    QCOMPARE(canvasPos.y(), 500);
+    // Negative logical coordinates must map by subtracting bounds.topLeft()
+    // and round-trip cleanly through virtualCanvasToLogical().
+    const QPoint negLogical(-1920, -500);
+    const QPoint canvasPos = geom.logicalToVirtualCanvas(negLogical);
+    QCOMPARE(canvasPos,
+             QPoint(negLogical.x() - bounds.x(), negLogical.y() - bounds.y()));
+    QCOMPARE(geom.virtualCanvasToLogical(canvasPos), negLogical);
 
-    // Reverse canvas mapping
-    const QPoint backScreen(canvasPos.x() + bounds.x(),
-                            canvasPos.y() + bounds.y());
-    QCOMPARE(backScreen, screenPos);
+    // Virtual desktop origin must map to (0, 0) in virtual canvas space.
+    QCOMPARE(geom.logicalToVirtualCanvas(bounds.topLeft()), QPoint(0, 0));
+    QCOMPARE(geom.virtualCanvasToLogical(QPoint(0, 0)), bounds.topLeft());
+
+    // Rect overloads must preserve dimensions and round-trip negative coords.
+    const QRect negRect(-1920, -250, 640, 480);
+    const QRect canvasRect = geom.logicalToVirtualCanvas(negRect);
+    QCOMPARE(canvasRect.size(), negRect.size());
+    QCOMPARE(canvasRect.topLeft(),
+             QPoint(negRect.x() - bounds.x(), negRect.y() - bounds.y()));
+    QCOMPARE(geom.virtualCanvasToLogical(canvasRect), negRect);
   }
 
   void testRegionValidationOnLayout() {

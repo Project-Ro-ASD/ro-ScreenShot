@@ -3,10 +3,12 @@
 #include "core/SettingsManager.hpp"
 #include "core/platform/SafeImageWriter.hpp"
 #include <QClipboard>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
-#include <QSignalSpy>
+#include <QSettings>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -15,7 +17,32 @@ using namespace ro_screenshot;
 class TestSafeImageIo : public QObject {
   Q_OBJECT
 
+  QTemporaryDir m_envDir;
+
 private slots:
+  void initTestCase() {
+    QVERIFY(m_envDir.isValid());
+    QStandardPaths::setTestModeEnabled(true);
+    const QString configDir = m_envDir.filePath(QStringLiteral("config"));
+    const QString dataDir = m_envDir.filePath(QStringLiteral("data"));
+    const QString cacheDir = m_envDir.filePath(QStringLiteral("cache"));
+    const QString shotsDir = m_envDir.filePath(QStringLiteral("screenshots"));
+    QVERIFY(QDir().mkpath(configDir));
+    QVERIFY(QDir().mkpath(dataDir));
+    QVERIFY(QDir().mkpath(cacheDir));
+    QVERIFY(QDir().mkpath(shotsDir));
+    qputenv("XDG_CONFIG_HOME", configDir.toUtf8());
+    qputenv("XDG_DATA_HOME", dataDir.toUtf8());
+    qputenv("XDG_CACHE_HOME", cacheDir.toUtf8());
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, configDir);
+    QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope,
+                       configDir);
+    QSettings seeded(QStringLiteral("ro-asd"), QStringLiteral("ro-screenshot"));
+    seeded.setValue(QStringLiteral("General/SaveDirectory"), shotsDir);
+    seeded.sync();
+  }
+
   void testAtomicWriteSuccess() {
     QTemporaryDir tempDir;
     QVERIFY(tempDir.isValid());
@@ -72,12 +99,21 @@ private slots:
   }
 
   void testNonWritableDirectoryError() {
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+
+    // Place a regular file where a directory is expected so mkpath fails even
+    // as root
+    const QString blockerPath = tempDir.path() + "/blocker";
+    QFile blocker(blockerPath);
+    QVERIFY(blocker.open(QIODevice::WriteOnly));
+    blocker.close();
+
     SafeImageWriter writer;
     QImage image(50, 50, QImage::Format_ARGB32);
     image.fill(Qt::green);
 
-    // Root directory or non-existent protected path
-    const QString destPath = "/root/ro_screenshot_forbidden/image.png";
+    const QString destPath = blockerPath + "/nested/image.png";
     const SaveResult res =
         writer.writeImageAtomically(image, destPath, "PNG", -1);
 

@@ -1,10 +1,20 @@
-#include <QSignalSpy>
+#include <QBuffer>
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMessageAuthenticationCode>
+#include <QPainter>
+#include <QSettings>
+#include <QStandardPaths>
 #include <QTemporaryDir>
-#include <QTemporaryFile>
 #include <QTest>
+#include <QtEndian>
 
 #include "core/advanced/AccessibilityAnalyzer.hpp"
-#include "core/advanced/AiAssistantEngine.hpp"
 #include "core/advanced/DuplicateCleaner.hpp"
 #include "core/advanced/EphemeralShotManager.hpp"
 #include "core/advanced/ImageDiffEngine.hpp"
@@ -12,6 +22,7 @@
 #include "core/advanced/LiveTranslator.hpp"
 #include "core/advanced/MetadataSanitizer.hpp"
 #include "core/advanced/MockupFrameGenerator.hpp"
+#include "core/advanced/OcrEngine.hpp"
 #include "core/advanced/PaletteExtractor.hpp"
 #include "core/advanced/PdfReportGenerator.hpp"
 #include "core/advanced/PerceptualHashEngine.hpp"
@@ -24,25 +35,52 @@
 #include "core/advanced/TableExtractor.hpp"
 #include "core/advanced/VaultManager.hpp"
 #include "core/library/AnnotationEngine.hpp"
-#include "core/platform/WlrScreencopyProvider.hpp"
 
 using namespace ro_screenshot;
+
+namespace {
+QImage makePatternImage(int width, int height, bool inverted) {
+  QImage img(width, height, QImage::Format_RGB32);
+  img.fill(Qt::black);
+  const int denom = std::max(1, width - 1);
+  for (int y = 0; y < height; ++y) {
+    const bool topHalf = y < (height / 2);
+    const bool descending = inverted ? !topHalf : topHalf;
+    for (int x = 0; x < width; ++x) {
+      const int v =
+          descending ? (255 - (x * 255) / denom) : ((x * 255) / denom);
+      img.setPixelColor(x, y, QColor(v, v, v));
+    }
+  }
+  return img;
+}
+} // namespace
 
 class TestInnovations : public QObject {
   Q_OBJECT
 
+  QTemporaryDir m_envDir;
+
 private slots:
+  void initTestCase();
   void testSensitiveDataDetection();
   void testMockupFrameGeneration();
   void testPaletteExtraction();
   void testSmartDimensionGuide();
   void testTableExtraction();
   void testVaultManager();
+  void testVaultSecurity();
+  void testVaultLegacyMigration();
+  void testVaultPreviewAndSecureExport();
   void testEphemeralShotManager();
+  void testEphemeralShotPersistenceAndOverduePurge();
   void testMetadataSanitization();
+  void testMetadataSanitizeBytesCorruptedInput();
   void testPerceptualHashEngine();
   void testDuplicateCleaner();
   void testAccessibilityAndColorBlindness();
+  void testAccessibilityPreservesAlphaChannel();
+  void testOcrEngineParseTsv();
   void testPdfReportGenerator();
   void testImageDiffEngine();
   void testLiveTranslator();
@@ -53,6 +91,23 @@ private slots:
   void testScreenRecorderEngineProperties();
   void testAnnotationEngineInnovations();
 };
+
+void TestInnovations::initTestCase() {
+  QVERIFY(m_envDir.isValid());
+  QStandardPaths::setTestModeEnabled(true);
+  const QString configDir = m_envDir.filePath(QStringLiteral("config"));
+  const QString dataDir = m_envDir.filePath(QStringLiteral("data"));
+  const QString cacheDir = m_envDir.filePath(QStringLiteral("cache"));
+  QVERIFY(QDir().mkpath(configDir));
+  QVERIFY(QDir().mkpath(dataDir));
+  QVERIFY(QDir().mkpath(cacheDir));
+  qputenv("XDG_CONFIG_HOME", configDir.toUtf8());
+  qputenv("XDG_DATA_HOME", dataDir.toUtf8());
+  qputenv("XDG_CACHE_HOME", cacheDir.toUtf8());
+  QSettings::setDefaultFormat(QSettings::IniFormat);
+  QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, configDir);
+  QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, configDir);
+}
 
 void TestInnovations::testSensitiveDataDetection() {
   // Test TCKN validation
@@ -153,7 +208,7 @@ void TestInnovations::testVaultManager() {
   QImage sample(100, 100, QImage::Format_RGB32);
   sample.fill(Qt::red);
   QString samplePath = tempDir.path() + "/sample.png";
-  sample.save(samplePath);
+  QVERIFY(sample.save(samplePath));
 
   QVERIFY(vault.encryptAndStoreImage(samplePath));
   QCOMPARE(vault.vaultItemCount(), 1);
@@ -173,12 +228,163 @@ void TestInnovations::testVaultManager() {
   QVERIFY(vault.isUnlocked());
 }
 
+void TestInnovations::testVaultSecurity() {
+  QTemporaryDir tempDir;
+  QVERIFY(tempDir.isValid());
+  VaultManager vault;
+  vault.setVaultDirectory(tempDir.path());
+
+  QVERIFY(!vault.setInitialPassword("short")); // < 8 characters
+  QVERIFY(vault.setInitialPassword("CorrectHorse-Battery1"));
+  QVERIFY(!vault.setInitialPassword("AnotherPassword99")); // no overwrite
+
+  // Master key file must be the AES-GCM wrapped format, not the old verifier.
+  QFile master(tempDir.path() + "/.vault_master.key");
+  QVERIFY(master.open(QIODevice::ReadOnly));
+  const QJsonObject mj = QJsonDocument::fromJson(master.readAll()).object();
+  master.close();
+  QCOMPARE(mj["version"].toInt(), 2);
+  QVERIFY(mj["iterations"].toInt() >= 600000);
+  QVERIFY(!mj.contains("verifier"));
+
+  const QImage sample = makePatternImage(64, 64, false);
+  const QString samplePath = tempDir.path() + "/secret.png";
+  QVERIFY(sample.save(samplePath));
+  QVERIFY(vault.encryptAndStoreImage(samplePath));
+  const auto items = vault.listVaultItems();
+  QCOMPARE(items.size(), 1);
+  const QString vaultPath = items[0].vaultFilePath;
+  QCOMPARE(items[0].originalFileName, QStringLiteral("secret.png"));
+
+  // Ciphertext must not leak the PNG signature; two encryptions differ.
+  QFile vf(vaultPath);
+  QVERIFY(vf.open(QIODevice::ReadOnly));
+  const QByteArray original = vf.readAll();
+  vf.close();
+  QVERIFY(original.startsWith("ROVAULT2"));
+  QVERIFY(!original.contains("PNG"));
+  QVERIFY(vault.encryptAndStoreImage(samplePath));
+  QCOMPARE(vault.vaultItemCount(), 2);
+
+  // Any flipped byte (nonce, metadata, ciphertext, tag) is rejected.
+  const int sz = static_cast<int>(original.size());
+  const QList<int> positions = {10, 26, 30, sz / 2, sz - 1};
+  for (int pos : positions) {
+    QByteArray tampered = original;
+    tampered[pos] = static_cast<char>(tampered[pos] ^ 0x01);
+    const QString tamperedPath = tempDir.path() + "/tampered.rovault";
+    QFile tf(tamperedPath);
+    QVERIFY(tf.open(QIODevice::WriteOnly));
+    tf.write(tampered);
+    tf.close();
+    QVERIFY2(vault.decryptImage(tamperedPath).isNull(),
+             qPrintable(QStringLiteral("tamper at %1 accepted").arg(pos)));
+  }
+
+  // Password change re-wraps the key only: existing items stay readable.
+  QVERIFY(!vault.changePassword("WrongOldPassword", "NewPassword-123456"));
+  QVERIFY(!vault.changePassword("CorrectHorse-Battery1", "tiny"));
+  QVERIFY(vault.changePassword("CorrectHorse-Battery1", "NewPassword-123456"));
+  QVERIFY(!vault.decryptImage(vaultPath).isNull());
+  vault.lock();
+  QVERIFY(vault.decryptImage(vaultPath).isNull()); // locked => no key
+  QVERIFY(!vault.unlock("CorrectHorse-Battery1"));
+  QVERIFY(vault.unlock("NewPassword-123456"));
+  QCOMPARE(vault.decryptImage(vaultPath).size(), QSize(64, 64));
+  QVERIFY(vault.decryptImage(vaultPath, "wrong").isNull());
+}
+
+void TestInnovations::testVaultLegacyMigration() {
+  QTemporaryDir tempDir;
+  QVERIFY(tempDir.isValid());
+  const QString password = QStringLiteral("LegacyPassword-1");
+
+  // Re-create the old ROVAULT1 layout (XOR stream, PBKDF2 10k) by hand.
+  const auto legacyKey = [](const QString &pw, const QByteArray &salt) {
+    const QByteArray pass = pw.toUtf8();
+    QByteArray result = QMessageAuthenticationCode::hash(
+        salt, pass, QCryptographicHash::Sha256);
+    QByteArray u = result;
+    for (int i = 1; i < 10000; ++i) {
+      u = QMessageAuthenticationCode::hash(u, pass, QCryptographicHash::Sha256);
+      for (int k = 0; k < result.size(); ++k)
+        result[k] = static_cast<char>(result[k] ^ u[k]);
+    }
+    return result;
+  };
+
+  const QByteArray masterSalt(16, 'S');
+  QJsonObject legacyMaster;
+  legacyMaster["salt"] = QString::fromLatin1(masterSalt.toBase64());
+  legacyMaster["verifier"] = QString::fromLatin1(
+      QCryptographicHash::hash(legacyKey(password, masterSalt) + masterSalt,
+                               QCryptographicHash::Sha256)
+          .toBase64());
+  QFile mf(tempDir.path() + "/.vault_master.key");
+  QVERIFY(mf.open(QIODevice::WriteOnly));
+  mf.write(QJsonDocument(legacyMaster).toJson());
+  mf.close();
+
+  QByteArray pngBytes;
+  {
+    QBuffer buf(&pngBytes);
+    QVERIFY(buf.open(QIODevice::WriteOnly));
+    QVERIFY(makePatternImage(40, 30, true).save(&buf, "PNG"));
+  }
+  const QByteArray salt(16, 'A');
+  const QByteArray iv(16, 'B');
+  const QByteArray key = legacyKey(password, salt);
+  QByteArray cipher = pngBytes;
+  quint64 counter = 0;
+  for (int off = 0; off < cipher.size(); off += 32) {
+    const quint64 le = qToLittleEndian(counter++);
+    QByteArray block = iv;
+    block.append(reinterpret_cast<const char *>(&le), sizeof(le));
+    const QByteArray stream = QMessageAuthenticationCode::hash(
+        block, key, QCryptographicHash::Sha256);
+    for (int i = 0; i < 32 && off + i < cipher.size(); ++i)
+      cipher[off + i] = static_cast<char>(cipher[off + i] ^ stream[i]);
+  }
+  const QByteArray hmac =
+      QMessageAuthenticationCode::hash(cipher, key, QCryptographicHash::Sha256);
+  const QByteArray meta = R"({"originalName":"old.png"})";
+  const quint32 metaLe = qToLittleEndian(static_cast<quint32>(meta.size()));
+  QFile lf(tempDir.path() + "/old_1_x.rovault");
+  QVERIFY(lf.open(QIODevice::WriteOnly));
+  lf.write("ROVAULT1");
+  lf.write(salt);
+  lf.write(iv);
+  lf.write(hmac);
+  lf.write(reinterpret_cast<const char *>(&metaLe), sizeof(metaLe));
+  lf.write(meta);
+  lf.write(cipher);
+  lf.close();
+
+  VaultManager vault;
+  vault.setVaultDirectory(tempDir.path());
+  QVERIFY(!vault.unlock("wrong-password-1"));
+  QVERIFY(vault.unlock(password)); // verifies legacy password and migrates
+
+  const auto items = vault.listVaultItems();
+  QCOMPARE(items.size(), 1);
+  QCOMPARE(items[0].originalFileName, QStringLiteral("old.png"));
+  QVERIFY(!QFile::exists(tempDir.path() + "/old_1_x.rovault"));
+  QCOMPARE(vault.decryptImage(items[0].vaultFilePath).size(), QSize(40, 30));
+
+  QFile mf2(tempDir.path() + "/.vault_master.key");
+  QVERIFY(mf2.open(QIODevice::ReadOnly));
+  QCOMPARE(QJsonDocument::fromJson(mf2.readAll()).object()["version"].toInt(),
+           2);
+}
+
 void TestInnovations::testEphemeralShotManager() {
   QTemporaryDir tempDir;
   QVERIFY(tempDir.isValid());
 
   QString testFile = tempDir.path() + "/ephemeral.png";
-  QImage(10, 10, QImage::Format_Mono).save(testFile);
+  QImage ephemeralImg(10, 10, QImage::Format_RGB32);
+  ephemeralImg.fill(Qt::white);
+  QVERIFY(ephemeralImg.save(testFile));
 
   EphemeralShotManager manager;
   manager.registerEphemeralFile(testFile, 1); // 1 sec TTL
@@ -200,7 +406,7 @@ void TestInnovations::testMetadataSanitization() {
   QImage img(200, 200, QImage::Format_ARGB32);
   img.fill(Qt::blue);
   img.setText("Software", "TestAuthor");
-  img.save(testImgPath);
+  QVERIFY(img.save(testImgPath));
 
   QVERIFY(MetadataSanitizer::sanitizeFile(testImgPath));
 
@@ -212,19 +418,32 @@ void TestInnovations::testMetadataSanitization() {
 }
 
 void TestInnovations::testPerceptualHashEngine() {
-  QImage imgA(200, 200, QImage::Format_RGB32);
-  imgA.fill(Qt::yellow);
+  QImage imgA = makePatternImage(200, 200, false);
 
   QImage imgB = imgA.copy();
   // Slightly modify 1 pixel
   imgB.setPixelColor(10, 10, Qt::black);
 
+  QImage imgDistinct = makePatternImage(200, 200, true);
+
   quint64 hashA = PerceptualHashEngine::computeDHash(imgA);
   quint64 hashB = PerceptualHashEngine::computeDHash(imgB);
+  quint64 hashDistinct = PerceptualHashEngine::computeDHash(imgDistinct);
 
-  int dist = PerceptualHashEngine::hammingDistance(hashA, hashB);
-  QVERIFY(dist <= 4);
+  QVERIFY(hashA != 0);
+  QVERIFY(hashDistinct != 0);
+
+  // Positive: near-identical images match
+  int distSimilar = PerceptualHashEngine::hammingDistance(hashA, hashB);
+  QVERIFY(distSimilar <= 4);
   QVERIFY(PerceptualHashEngine::areDuplicates(hashA, hashB, 6));
+  QVERIFY(PerceptualHashEngine::similarityScore(hashA, hashB) > 0.9);
+
+  // Negative: distinct pattern must not match as duplicate
+  int distDistinct = PerceptualHashEngine::hammingDistance(hashA, hashDistinct);
+  QVERIFY(distDistinct > 20);
+  QVERIFY(!PerceptualHashEngine::areDuplicates(hashA, hashDistinct, 6));
+  QVERIFY(PerceptualHashEngine::similarityScore(hashA, hashDistinct) < 0.5);
 }
 
 void TestInnovations::testDuplicateCleaner() {
@@ -233,15 +452,23 @@ void TestInnovations::testDuplicateCleaner() {
 
   QString path1 = tempDir.path() + "/orig.png";
   QString path2 = tempDir.path() + "/dup.png";
+  QString path3 = tempDir.path() + "/distinct.png";
 
-  QImage img(100, 100, QImage::Format_RGB32);
-  img.fill(Qt::cyan);
-  img.save(path1);
-  img.save(path2);
+  QImage orig = makePatternImage(100, 100, false);
+  QImage distinct = makePatternImage(100, 100, true);
+  QVERIFY(orig.save(path1));
+  QVERIFY(orig.save(path2));
+  QVERIFY(distinct.save(path3));
 
-  auto groups = DuplicateCleaner::findDuplicates({path1, path2}, 5);
+  auto groups = DuplicateCleaner::findDuplicates({path1, path2, path3}, 5);
   QCOMPARE(groups.size(), 1);
-  QCOMPARE(groups[0].duplicateFilePaths.size(), 1);
+  QCOMPARE(groups[0].primaryFilePath, path1);
+  QCOMPARE(groups[0].duplicateFilePaths, QStringList{path2});
+  QVERIFY(!groups[0].duplicateFilePaths.contains(path3));
+
+  // Negative: distinct images alone must produce no duplicate groups
+  auto noGroups = DuplicateCleaner::findDuplicates({path1, path3}, 5);
+  QVERIFY(noGroups.isEmpty());
 }
 
 void TestInnovations::testAccessibilityAndColorBlindness() {
@@ -266,7 +493,9 @@ void TestInnovations::testPdfReportGenerator() {
   QVERIFY(tempDir.isValid());
 
   QString imgPath = tempDir.path() + "/shot.png";
-  QImage(100, 100, QImage::Format_RGB32).save(imgPath);
+  QImage shotImg(100, 100, QImage::Format_RGB32);
+  shotImg.fill(Qt::lightGray);
+  QVERIFY(shotImg.save(imgPath));
 
   PdfReportEntry entry;
   entry.imagePath = imgPath;
@@ -313,26 +542,69 @@ void TestInnovations::testLiveTranslator() {
 }
 
 void TestInnovations::testScrollingCaptureStitching() {
-  QImage frame1(200, 100, QImage::Format_RGB32);
-  frame1.fill(Qt::white);
+  // Build a tall patterned page (200x160) with unique horizontal bands so
+  // overlap detection has a single unambiguous match.
+  QImage fullPage(200, 160, QImage::Format_RGB32);
+  fullPage.fill(Qt::white);
+  {
+    QPainter p(&fullPage);
+    for (int band = 0; band < 16; ++band) {
+      const int y = band * 10;
+      const int shade = (band * 15) % 240;
+      p.fillRect(0, y, 200, 10, QColor(shade, 255 - shade, (band * 37) % 255));
+      p.fillRect((band * 12) % 160, y + 2, 36, 6, Qt::black);
+    }
+  }
 
-  QImage frame2(200, 100, QImage::Format_RGB32);
-  frame2.fill(Qt::white);
+  // Positive: frames with exact 40px vertical overlap (rows 0..99 and 60..159)
+  const QImage frame1 = fullPage.copy(0, 0, 200, 100);
+  const QImage frame2 = fullPage.copy(0, 60, 200, 100);
+  QCOMPARE(ScrollingCaptureEngine::findVerticalOverlap(frame1, frame2), 40);
 
-  QVector<QImage> frames = {frame1, frame2};
-  QImage stitched = ScrollingCaptureEngine::stitchFrames(frames);
+  const QImage stitched =
+      ScrollingCaptureEngine::stitchFrames({frame1, frame2});
   QVERIFY(!stitched.isNull());
-  QVERIFY(stitched.height() >= 100);
+  QCOMPARE(stitched.size(), QSize(200, 160));
+  QCOMPARE(stitched.pixelColor(50, 10), fullPage.pixelColor(50, 10));
+  QCOMPARE(stitched.pixelColor(50, 150), fullPage.pixelColor(50, 150));
+
+  // Negative: completely disjoint frames must report 0 overlap and stack fully
+  QImage darkFrame(200, 100, QImage::Format_RGB32);
+  darkFrame.fill(Qt::black);
+  QImage brightFrame(200, 100, QImage::Format_RGB32);
+  brightFrame.fill(Qt::white);
+  QCOMPARE(ScrollingCaptureEngine::findVerticalOverlap(darkFrame, brightFrame),
+           0);
+  const QImage stacked =
+      ScrollingCaptureEngine::stitchFrames({darkFrame, brightFrame});
+  QCOMPARE(stacked.size(), QSize(200, 200));
 }
 
 void TestInnovations::testSmartWindowDetector() {
-  QVector<QRect> windows = {QRect(100, 100, 400, 300)};
-  QSize screen(1920, 1080);
+  const QRect windowRect(100, 100, 400, 300);
+  const QVector<QRect> windows = {windowRect};
+  const QSize screen(1920, 1080);
 
-  // Cursor near top-left of window (102, 105)
-  QRect snapped = SmartWindowDetector::snapToWindowOrEdge(QPoint(102, 105),
-                                                          windows, screen);
-  QCOMPARE(snapped, QRect(100, 100, 400, 300));
+  // Inside window bounds
+  QCOMPARE(SmartWindowDetector::snapToWindowOrEdge(QPoint(200, 200), windows,
+                                                   screen),
+           windowRect);
+
+  // Outside window bounds, within snapThreshold (20px) of left and top edges
+  QCOMPARE(
+      SmartWindowDetector::snapToWindowOrEdge(QPoint(90, 200), windows, screen),
+      windowRect);
+  QCOMPARE(
+      SmartWindowDetector::snapToWindowOrEdge(QPoint(250, 90), windows, screen),
+      windowRect);
+
+  // Far outside window bounds -> falls back to screen quadrant
+  QCOMPARE(SmartWindowDetector::snapToWindowOrEdge(QPoint(1500, 800), windows,
+                                                   screen),
+           QRect(960, 540, 960, 540));
+  QCOMPARE(SmartWindowDetector::snapToWindowOrEdge(QPoint(1500, 20), windows,
+                                                   screen),
+           QRect(960, 0, 960, 540));
 }
 
 void TestInnovations::testLivePresentationOverlay() {
@@ -394,6 +666,180 @@ void TestInnovations::testAnnotationEngineInnovations() {
   QImage rendered = engine.renderFlattened();
   QVERIFY(!rendered.isNull());
   QCOMPARE(rendered.size(), QSize(300, 300));
+}
+
+void TestInnovations::testOcrEngineParseTsv() {
+  const QString tsv = QStringLiteral(
+      "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\t"
+      "width\theight\tconf\ttext\n"
+      "1\t1\t0\t0\t0\t0\t0\t0\t400\t300\t-1\t\n"
+      "4\t1\t1\t1\t1\t0\t10\t20\t110\t18\t-1\t\n"
+      "5\t1\t1\t1\t1\t1\t10\t20\t50\t18\t95.5\tHello\r\n"
+      "5\t1\t1\t1\t1\t2\t65\t20\t55\t18\t120\tworld\n"
+      "5\t1\t1\t1\t1\t3\t125\t20\t10\t18\t90\t   \n"
+      "5\t1\t1\t1\t2\t1\t10\t45\t60\t18\t50\tSecond\n"
+      "5\t1\t1\t1\t2\t2\t75\t45\t35\t18\t-5\tline\n"
+      "5\t1\t2\t1\t1\t1\t10\t90\t80\t20\t82.0\tNextPara\n");
+
+  const OcrResult res = OcrEngine::parseTsv(tsv, QStringLiteral("eng"));
+  QVERIFY(res.success);
+  QVERIFY(res.isValid());
+  QCOMPARE(res.language, QStringLiteral("eng"));
+  QCOMPARE(res.blocks.size(), 5);
+
+  QCOMPARE(res.blocks[0].text, QStringLiteral("Hello"));
+  QCOMPARE(res.blocks[0].boundingBox, QRect(10, 20, 50, 18));
+  QVERIFY(qFuzzyCompare(res.blocks[0].confidence, 0.955));
+
+  QCOMPARE(res.blocks[1].text, QStringLiteral("world"));
+  QCOMPARE(res.blocks[1].boundingBox, QRect(65, 20, 55, 18));
+  QVERIFY(qFuzzyCompare(res.blocks[1].confidence, 1.0));
+
+  QCOMPARE(res.blocks[2].text, QStringLiteral("Second"));
+  QCOMPARE(res.blocks[2].boundingBox, QRect(10, 45, 60, 18));
+  QVERIFY(qFuzzyCompare(res.blocks[2].confidence, 0.5));
+
+  QCOMPARE(res.blocks[3].text, QStringLiteral("line"));
+  QCOMPARE(res.blocks[3].boundingBox, QRect(75, 45, 35, 18));
+  QVERIFY(qFuzzyCompare(res.blocks[3].confidence + 1.0, 1.0));
+
+  QCOMPARE(res.blocks[4].text, QStringLiteral("NextPara"));
+  QCOMPARE(res.blocks[4].boundingBox, QRect(10, 90, 80, 20));
+  QVERIFY(qFuzzyCompare(res.blocks[4].confidence, 0.82));
+
+  QCOMPARE(res.fullText,
+           QStringLiteral("Hello world\nSecond line\n\nNextPara"));
+}
+
+void TestInnovations::testEphemeralShotPersistenceAndOverduePurge() {
+  QTemporaryDir tempDir;
+  QVERIFY(tempDir.isValid());
+
+  const QString storagePath =
+      tempDir.filePath(QStringLiteral("ephemeral_records.json"));
+  const QString overduePath = tempDir.filePath(QStringLiteral("overdue.png"));
+  const QString activePath = tempDir.filePath(QStringLiteral("active.png"));
+
+  QImage img(16, 16, QImage::Format_RGB32);
+  img.fill(Qt::darkRed);
+  QVERIFY(img.save(overduePath, "PNG"));
+  QVERIFY(img.save(activePath, "PNG"));
+
+  {
+    EphemeralShotManager writer(nullptr, storagePath);
+    writer.registerEphemeralFile(overduePath, 1);
+    writer.registerEphemeralFile(activePath, 3600);
+    QCOMPARE(writer.activeEphemeralCount(), 2);
+  }
+
+  QVERIFY(QFile::exists(storagePath));
+  {
+    QFile store(storagePath);
+    QVERIFY(store.open(QIODevice::ReadOnly));
+    const QJsonObject root = QJsonDocument::fromJson(store.readAll()).object();
+    QCOMPARE(root.value(QStringLiteral("records")).toArray().size(), 2);
+  }
+
+  // Let only the 1-second file become overdue
+  QTest::qWait(1150);
+
+  // Loading storagePath in a fresh instance must purge overdue files on startup
+  EphemeralShotManager loader(nullptr, storagePath);
+  QVERIFY(!QFile::exists(overduePath));
+  QVERIFY(QFile::exists(activePath));
+  QVERIFY(!loader.isEphemeral(overduePath));
+  QVERIFY(loader.isEphemeral(activePath));
+  QCOMPARE(loader.activeEphemeralCount(), 1);
+}
+
+void TestInnovations::testVaultPreviewAndSecureExport() {
+  QTemporaryDir tempDir;
+  QVERIFY(tempDir.isValid());
+
+  VaultManager vault;
+  vault.setVaultDirectory(tempDir.filePath(QStringLiteral("vault")));
+  QVERIFY(vault.setInitialPassword(QStringLiteral("VaultPreviewPass-1!")));
+
+  QImage sample(80, 60, QImage::Format_ARGB32);
+  sample.fill(QColor(30, 144, 255));
+  const QString samplePath = tempDir.filePath(QStringLiteral("sample.png"));
+  QVERIFY(sample.save(samplePath, "PNG"));
+
+  QVERIFY(vault.encryptAndStoreImage(samplePath));
+  const auto items = vault.listVaultItems();
+  QCOMPARE(items.size(), 1);
+  const QString vaultFilePath = items[0].vaultFilePath;
+
+  // Unlocked: preview returns valid data:image/ URL
+  const QString dataUrl = vault.itemPreviewDataUrl(vaultFilePath, 64);
+  QVERIFY(!dataUrl.isEmpty());
+  QVERIFY(dataUrl.startsWith(QStringLiteral("data:image/")));
+  const qsizetype commaIdx = dataUrl.indexOf(QLatin1Char(','));
+  QVERIFY(commaIdx > 0);
+  const QByteArray decodedBytes =
+      QByteArray::fromBase64(dataUrl.mid(commaIdx + 1).toLatin1());
+  QImage decodedPreview;
+  QVERIFY(decodedPreview.loadFromData(decodedBytes));
+  QVERIFY(!decodedPreview.isNull());
+
+  // Export decrypted image and verify 0600 owner-only permissions
+  const QString exportPath =
+      tempDir.filePath(QStringLiteral("exported/decrypted.png"));
+  QVERIFY(vault.exportDecryptedImage(vaultFilePath, exportPath));
+  QVERIFY(QFileInfo::exists(exportPath));
+
+  const QImage exportedImg(exportPath);
+  QVERIFY(!exportedImg.isNull());
+  QCOMPARE(exportedImg.size(), sample.size());
+
+  const QFileDevice::Permissions perms = QFileInfo(exportPath).permissions();
+  QVERIFY(perms.testFlag(QFileDevice::ReadOwner));
+  QVERIFY(perms.testFlag(QFileDevice::WriteOwner));
+  QVERIFY(!perms.testFlag(QFileDevice::ExeOwner));
+  QVERIFY(!perms.testFlag(QFileDevice::ReadGroup));
+  QVERIFY(!perms.testFlag(QFileDevice::WriteGroup));
+  QVERIFY(!perms.testFlag(QFileDevice::ExeGroup));
+  QVERIFY(!perms.testFlag(QFileDevice::ReadOther));
+  QVERIFY(!perms.testFlag(QFileDevice::WriteOther));
+  QVERIFY(!perms.testFlag(QFileDevice::ExeOther));
+
+  // Locked: preview returns empty
+  vault.lock();
+  QVERIFY(vault.itemPreviewDataUrl(vaultFilePath).isEmpty());
+}
+
+void TestInnovations::testMetadataSanitizeBytesCorruptedInput() {
+  const QByteArray corrupted =
+      QByteArrayLiteral("\x89PNG\r\n\x1a\nnot-valid-ihdr-corrupted-payload");
+  QVERIFY(MetadataSanitizer::sanitizeBytes(corrupted, QStringLiteral("PNG"))
+              .isEmpty());
+  QVERIFY(MetadataSanitizer::sanitizeBytes(QByteArray(), QStringLiteral("PNG"))
+              .isEmpty());
+  QVERIFY(MetadataSanitizer::sanitizeBytes(QByteArrayLiteral("garbage"),
+                                           QStringLiteral("JPG"))
+              .isEmpty());
+}
+
+void TestInnovations::testAccessibilityPreservesAlphaChannel() {
+  QImage source(4, 4, QImage::Format_ARGB32);
+  source.fill(Qt::transparent);
+  source.setPixelColor(0, 0, QColor(255, 0, 0, 0));
+  source.setPixelColor(1, 0, QColor(0, 200, 100, 128));
+  source.setPixelColor(2, 0, QColor(200, 50, 50, 255));
+
+  const QList<ColorBlindnessType> types = {
+      ColorBlindnessType::Protanopia, ColorBlindnessType::Deuteranopia,
+      ColorBlindnessType::Tritanopia, ColorBlindnessType::Achromatopsia};
+
+  for (const ColorBlindnessType type : types) {
+    const QImage simulated =
+        AccessibilityAnalyzer::simulateColorBlindness(source, type);
+    QVERIFY(!simulated.isNull());
+    QCOMPARE(simulated.size(), source.size());
+    QCOMPARE(simulated.pixelColor(0, 0).alpha(), 0);
+    QCOMPARE(simulated.pixelColor(1, 0).alpha(), 128);
+    QCOMPARE(simulated.pixelColor(2, 0).alpha(), 255);
+  }
 }
 
 QTEST_MAIN(TestInnovations)

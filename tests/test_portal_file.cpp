@@ -5,6 +5,8 @@
 #include <QDBusObjectPath>
 #include <QFile>
 #include <QImage>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -24,16 +26,26 @@ class FakePortal : public QObject, protected QDBusContext {
 public:
   uint version() const { return 2; }
 
-  QString path;
-  QByteArray contents; // Written on request; empty leaves the file untouched.
+  void setResponse(const QString &path, const QByteArray &contents) {
+    QMutexLocker locker(&m_mutex);
+    m_path = path;
+    m_contents = contents;
+  }
 
 public slots:
   QDBusObjectPath Screenshot(const QString & /*parentWindow*/,
                              const QVariantMap &options) {
-    if (!contents.isEmpty()) {
-      QFile file(path);
+    QString localPath;
+    QByteArray localContents;
+    {
+      QMutexLocker locker(&m_mutex);
+      localPath = m_path;
+      localContents = m_contents;
+    }
+    if (!localContents.isEmpty()) {
+      QFile file(localPath);
       if (file.open(QIODevice::WriteOnly)) {
-        file.write(contents);
+        file.write(localContents);
       }
     }
     QString sender = message().service().mid(1);
@@ -43,7 +55,7 @@ public slots:
             .arg(sender,
                  options.value(QStringLiteral("handle_token")).toString());
     const QDBusConnection bus = connection();
-    const QString uri = QUrl::fromLocalFile(path).toString();
+    const QString uri = QUrl::fromLocalFile(localPath).toString();
     QTimer::singleShot(20, this, [bus, request, uri]() {
       QDBusMessage response = QDBusMessage::createSignal(
           request, QStringLiteral("org.freedesktop.portal.Request"),
@@ -53,6 +65,11 @@ public slots:
     });
     return QDBusObjectPath(request);
   }
+
+private:
+  mutable QMutex m_mutex;
+  QString m_path;
+  QByteArray m_contents; // Written on request; empty leaves the file untouched.
 };
 
 class TestPortalFile : public QObject {
@@ -66,16 +83,19 @@ private slots:
     QVERIFY(m_dir.isValid());
     QDBusConnection bus = QDBusConnection::connectToBus(
         QDBusConnection::SessionBus, QStringLiteral("fake-portal"));
+    m_busConnected = true;
     if (!bus.registerService(
             QStringLiteral("org.freedesktop.portal.Desktop"))) {
       QSKIP("A real desktop portal owns the bus name");
     }
+    m_serviceRegistered = true;
     m_portal.moveToThread(&m_thread);
     m_thread.start();
     QVERIFY(bus.registerObject(
         QStringLiteral("/org/freedesktop/portal/desktop"), &m_portal,
         QDBusConnection::ExportAllSlots |
             QDBusConnection::ExportAllProperties));
+    m_objectRegistered = true;
 
     const QString samplePath = m_dir.filePath(QStringLiteral("sample.png"));
     QImage image(16, 8, QImage::Format_RGB32);
@@ -87,13 +107,32 @@ private slots:
   }
 
   void cleanupTestCase() {
-    m_thread.quit();
-    m_thread.wait();
+    if (m_busConnected) {
+      {
+        QDBusConnection bus(QStringLiteral("fake-portal"));
+        if (m_objectRegistered) {
+          bus.unregisterObject(
+              QStringLiteral("/org/freedesktop/portal/desktop"));
+          m_objectRegistered = false;
+        }
+        if (m_serviceRegistered) {
+          bus.unregisterService(
+              QStringLiteral("org.freedesktop.portal.Desktop"));
+          m_serviceRegistered = false;
+        }
+      }
+      QDBusConnection::disconnectFromBus(QStringLiteral("fake-portal"));
+      m_busConnected = false;
+    }
+    if (m_thread.isRunning()) {
+      m_thread.quit();
+      m_thread.wait();
+    }
   }
 
   void removesPortalFileAfterReading() {
-    m_portal.path = m_dir.filePath(QStringLiteral("portal.png"));
-    m_portal.contents = m_png;
+    const QString portalPath = m_dir.filePath(QStringLiteral("portal.png"));
+    m_portal.setResponse(portalPath, m_png);
     XdgPortalProvider provider;
     QSignalSpy readySpy(&provider, &IScreenshotProvider::captureReady);
 
@@ -101,27 +140,27 @@ private slots:
 
     QTRY_COMPARE(readySpy.count(), 1);
     QCOMPARE(readySpy.first().first().value<QImage>().size(), QSize(16, 8));
-    QVERIFY(!QFile::exists(m_portal.path));
+    QVERIFY(!QFile::exists(portalPath));
     // Nothing else in the folder is touched.
     QVERIFY(QFile::exists(m_dir.filePath(QStringLiteral("sample.png"))));
   }
 
   void keepsUnreadablePortalFile() {
-    m_portal.path = m_dir.filePath(QStringLiteral("broken.png"));
-    m_portal.contents = QByteArrayLiteral("not an image");
+    const QString brokenPath = m_dir.filePath(QStringLiteral("broken.png"));
+    m_portal.setResponse(brokenPath, QByteArrayLiteral("not an image"));
     XdgPortalProvider provider;
     QSignalSpy failedSpy(&provider, &IScreenshotProvider::captureFailed);
 
     provider.capture(CaptureMode::Fullscreen);
 
     QTRY_COMPARE(failedSpy.count(), 1);
-    QVERIFY(QFile::exists(m_portal.path));
+    QVERIFY(QFile::exists(brokenPath));
   }
 
   void keepsFileOlderThanTheRequest() {
-    m_portal.path = m_dir.filePath(QStringLiteral("old.png"));
-    m_portal.contents.clear();
-    QFile old(m_portal.path);
+    const QString oldPath = m_dir.filePath(QStringLiteral("old.png"));
+    m_portal.setResponse(oldPath, {});
+    QFile old(oldPath);
     QVERIFY(old.open(QIODevice::ReadWrite));
     QCOMPARE(old.write(m_png), m_png.size());
     QVERIFY(old.flush());
@@ -134,7 +173,7 @@ private slots:
     provider.capture(CaptureMode::Fullscreen);
 
     QTRY_COMPARE(readySpy.count(), 1);
-    QVERIFY(QFile::exists(m_portal.path));
+    QVERIFY(QFile::exists(oldPath));
   }
 
 private:
@@ -142,6 +181,9 @@ private:
   QByteArray m_png;
   QThread m_thread;
   FakePortal m_portal;
+  bool m_busConnected{false};
+  bool m_serviceRegistered{false};
+  bool m_objectRegistered{false};
 };
 
 QTEST_MAIN(TestPortalFile)

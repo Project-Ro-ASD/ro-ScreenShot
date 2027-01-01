@@ -9,6 +9,7 @@
 #include <QImage>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QUrl>
 
 namespace ro_screenshot {
 
@@ -35,7 +36,8 @@ public:
     for (int i = 0; i < 5; ++i) {
       QImage img(400, 300, QImage::Format_RGB32);
       img.fill(Qt::blue);
-      img.save(tempDir.path() + QString("/image_%1.png").arg(i), "PNG");
+      QVERIFY(
+          img.save(tempDir.path() + QString("/image_%1.png").arg(i), "PNG"));
     }
 
     LibraryManager library(&settings);
@@ -88,11 +90,11 @@ public:
 
     QImage img1(300, 200, QImage::Format_RGB32);
     img1.fill(Qt::yellow);
-    img1.save(tempDir.path() + "/2026-08/shot1.png", "PNG");
+    QVERIFY(img1.save(tempDir.path() + "/2026-08/shot1.png", "PNG"));
 
     QImage img2(300, 200, QImage::Format_RGB32);
     img2.fill(Qt::cyan);
-    img2.save(tempDir.path() + "/2026-09/shot2.png", "PNG");
+    QVERIFY(img2.save(tempDir.path() + "/2026-09/shot2.png", "PNG"));
 
     LibraryManager library(&settings);
     library.refresh();
@@ -118,7 +120,7 @@ public:
       QString p = tempDir.path() + QString("/thumb_test_%1.png").arg(i);
       QImage img(400, 400, QImage::Format_RGB32);
       img.fill(QColor(i * 40, 50, 100));
-      img.save(p, "PNG");
+      QVERIFY(img.save(p, "PNG"));
       paths.append(p);
       cache.getThumbnailPath(p);
     }
@@ -134,21 +136,36 @@ public:
     QString thumb1 = cache.getThumbnailPath(target, beforeSize, beforeTime);
     QVERIFY(!thumb1.isEmpty());
 
-    // Modify target file to change size and content
-    QTest::qWait(50);
+    // Modify target file to change size, content, and modification time
     QImage modifiedImg(800, 800, QImage::Format_RGB32);
     modifiedImg.fill(Qt::magenta);
     QVERIFY(modifiedImg.save(target, "PNG"));
+    {
+      QFile modifiedFile(target);
+      QVERIFY(modifiedFile.open(QIODevice::ReadWrite));
+      QVERIFY(modifiedFile.setFileTime(beforeTime.addSecs(60),
+                                       QFileDevice::FileModificationTime));
+    }
 
     QFileInfo afterInfo(target);
     afterInfo.refresh();
     qint64 afterSize = afterInfo.size();
     QDateTime afterTime = afterInfo.lastModified();
+    QVERIFY(afterTime != beforeTime);
 
-    // New thumbnail key should be generated for changed size/mtime
+    // New thumbnail key and image should be generated for changed size/mtime
     QString keyBefore = cache.generateKey(target, beforeSize, beforeTime);
     QString keyAfter = cache.generateKey(target, afterSize, afterTime);
     QVERIFY(keyBefore != keyAfter);
+
+    QString thumb2 = cache.getThumbnailPath(target, afterSize, afterTime);
+    QVERIFY(!thumb2.isEmpty());
+    QVERIFY(thumb2 != thumb1);
+    const QImage updatedThumb(QUrl(thumb2).toLocalFile());
+    QVERIFY(!updatedThumb.isNull());
+    QCOMPARE(updatedThumb.pixelColor(updatedThumb.width() / 2,
+                                     updatedThumb.height() / 2),
+             QColor(Qt::magenta));
 
     // Test clearCache
     QVERIFY(cache.clearCache());
@@ -165,7 +182,7 @@ public:
     // Create an image
     QImage img(100, 100, QImage::Format_RGB32);
     img.fill(Qt::white);
-    img.save(tempDir.path() + "/today_shot.png", "PNG");
+    QVERIFY(img.save(tempDir.path() + "/today_shot.png", "PNG"));
 
     LibraryManager library(&settings);
     library.refresh();

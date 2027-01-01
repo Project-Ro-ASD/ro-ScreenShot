@@ -3,9 +3,11 @@
 #include "core/LibraryManager.hpp"
 #include "core/SettingsManager.hpp"
 #include <QDBusConnection>
-#include <QDBusInterface>
 #include <QDBusMessage>
+#include <QDir>
+#include <QSettings>
 #include <QSignalSpy>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -14,7 +16,36 @@ using namespace ro_screenshot;
 class TestCliDBus : public QObject {
   Q_OBJECT
 
+  QTemporaryDir m_envDir;
+
 private slots:
+  void initTestCase() {
+    QVERIFY(m_envDir.isValid());
+    QStandardPaths::setTestModeEnabled(true);
+    const QString configDir = m_envDir.filePath(QStringLiteral("config"));
+    const QString dataDir = m_envDir.filePath(QStringLiteral("data"));
+    const QString cacheDir = m_envDir.filePath(QStringLiteral("cache"));
+    const QString shotsDir = m_envDir.filePath(QStringLiteral("screenshots"));
+    QVERIFY(QDir().mkpath(configDir));
+    QVERIFY(QDir().mkpath(dataDir));
+    QVERIFY(QDir().mkpath(cacheDir));
+    QVERIFY(QDir().mkpath(shotsDir));
+    qputenv("XDG_CONFIG_HOME", configDir.toUtf8());
+    qputenv("XDG_DATA_HOME", dataDir.toUtf8());
+    qputenv("XDG_CACHE_HOME", cacheDir.toUtf8());
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, configDir);
+    QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope,
+                       configDir);
+    QSettings seeded(QStringLiteral("ro-asd"), QStringLiteral("ro-screenshot"));
+    seeded.setValue(QStringLiteral("General/SaveDirectory"), shotsDir);
+    seeded.sync();
+  }
+
+  void cleanup() {
+    QDBusConnection::disconnectFromBus(QStringLiteral("test-client"));
+  }
+
   void testDBusAdaptorAndService() {
     QTemporaryDir tempDir;
     QVERIFY(tempDir.isValid());
@@ -73,9 +104,11 @@ private slots:
         QStringLiteral("org.ro_asd.ScreenShot"), method)));
 
     QTRY_COMPARE(librarySpy.count() + settingsSpy.count() + quitSpy.count(), 1);
-    QCOMPARE(librarySpy.count(), method == QStringLiteral("OpenLibrary"));
-    QCOMPARE(settingsSpy.count(), method == QStringLiteral("OpenSettings"));
-    QCOMPARE(quitSpy.count(), method == QStringLiteral("Quit"));
+    QCOMPARE(librarySpy.count(),
+             method == QStringLiteral("OpenLibrary") ? 1 : 0);
+    QCOMPARE(settingsSpy.count(),
+             method == QStringLiteral("OpenSettings") ? 1 : 0);
+    QCOMPARE(quitSpy.count(), method == QStringLiteral("Quit") ? 1 : 0);
     service.unregisterService();
   }
 
@@ -125,6 +158,7 @@ private slots:
     QVERIFY(tempDir.isValid());
 
     SettingsManager settings;
+    settings.setSaveDirectory(tempDir.path());
     LibraryManager library(&settings);
     CaptureEngine engine(&settings, &library);
 

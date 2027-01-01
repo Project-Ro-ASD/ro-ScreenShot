@@ -1,7 +1,9 @@
 #include "core/SettingsManager.hpp"
+#include <QDir>
 #include <QFile>
 #include <QSettings>
 #include <QSignalSpy>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -15,8 +17,20 @@ class TestSettings : public QObject {
 private slots:
   void initTestCase() {
     QVERIFY(m_configDir.isValid());
+    QStandardPaths::setTestModeEnabled(true);
+    const QString configDir = m_configDir.filePath(QStringLiteral("config"));
+    const QString dataDir = m_configDir.filePath(QStringLiteral("data"));
+    const QString cacheDir = m_configDir.filePath(QStringLiteral("cache"));
+    QVERIFY(QDir().mkpath(configDir));
+    QVERIFY(QDir().mkpath(dataDir));
+    QVERIFY(QDir().mkpath(cacheDir));
+    qputenv("XDG_CONFIG_HOME", configDir.toUtf8());
+    qputenv("XDG_DATA_HOME", dataDir.toUtf8());
+    qputenv("XDG_CACHE_HOME", cacheDir.toUtf8());
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, configDir);
     QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope,
-                       m_configDir.path());
+                       configDir);
     QCoreApplication::setOrganizationName("ro-asd-test");
     QCoreApplication::setApplicationName("ro-screenshot-test");
   }
@@ -107,12 +121,19 @@ private slots:
   }
 
   void testSignals() {
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+
     SettingsManager settings;
+    settings.setImageFormat("png");
+
     QSignalSpy spyDir(&settings, &SettingsManager::saveDirectoryChanged);
     QSignalSpy spyFmt(&settings, &SettingsManager::imageFormatChanged);
 
-    settings.setSaveDirectory("/tmp/test_screenshots");
+    const QString targetDir = tempDir.filePath(QStringLiteral("screenshots"));
+    settings.setSaveDirectory(targetDir);
     QCOMPARE(spyDir.count(), 1);
+    QCOMPARE(settings.saveDirectory(), targetDir);
 
     settings.setImageFormat("webp");
     QCOMPARE(spyFmt.count(), 1);

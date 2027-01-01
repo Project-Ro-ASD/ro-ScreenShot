@@ -95,16 +95,26 @@ public:
     QVERIFY(library.waitForScan());
     QCOMPARE(library.count(), 2);
 
+    int originalRow = -1;
+    for (int row = 0; row < library.count(); ++row) {
+      if (library.data(library.index(row, 0), LibraryManager::FileNameRole)
+              .toString() == QStringLiteral("original.png")) {
+        originalRow = row;
+        break;
+      }
+    }
+    QVERIFY(originalRow >= 0);
+
     // Attempt rename to existing name -> should fail with collision error
-    QVariantMap res1 = library.renameItem(0, "existing");
+    QVariantMap res1 = library.renameItem(originalRow, "existing");
     QCOMPARE(res1["success"].toBool(), false);
 
     // Attempt rename with invalid characters -> should fail
-    QVariantMap res2 = library.renameItem(0, "bad/name:test*");
+    QVariantMap res2 = library.renameItem(originalRow, "bad/name:test*");
     QCOMPARE(res2["success"].toBool(), false);
 
     // Valid rename
-    QVariantMap res3 = library.renameItem(0, "renamed_shot");
+    QVariantMap res3 = library.renameItem(originalRow, "renamed_shot");
     QCOMPARE(res3["success"].toBool(), true);
   }
 
@@ -118,7 +128,8 @@ public:
     for (int i = 0; i < 4; ++i) {
       QImage img(100, 100, QImage::Format_RGB32);
       img.fill(Qt::green);
-      img.save(libraryDir.path() + QString("/select_%1.png").arg(i), "PNG");
+      QVERIFY(img.save(libraryDir.path() + QString("/select_%1.png").arg(i),
+                       "PNG"));
     }
 
     LibraryManager library(&settings);
