@@ -11,6 +11,7 @@
 #include <QScreen>
 #include <QStandardPaths>
 #include <algorithm>
+#include <cmath>
 
 namespace ro_screenshot {
 
@@ -25,6 +26,10 @@ CaptureEngine::CaptureEngine(SettingsManager *settings, LibraryManager *library,
 
   m_frozenFramePath = m_imageWriter->createTempFilePath(
       QStringLiteral("frozen_frame"), QStringLiteral(".png"));
+
+  m_delayTimer.setSingleShot(true);
+  connect(&m_delayTimer, &QTimer::timeout, this,
+          [this]() { executeCapture(m_pendingMode); });
 
   if (m_settings) {
     connect(m_settings, &SettingsManager::lastRegionChanged, this,
@@ -61,6 +66,7 @@ CaptureEngine::CaptureEngine(SettingsManager *settings, LibraryManager *library,
 }
 
 CaptureEngine::~CaptureEngine() {
+  m_delayTimer.stop();
   if (m_imageWriter) {
     m_imageWriter->cleanupTempFiles();
   }
@@ -83,6 +89,38 @@ ScreenGeometryManager *CaptureEngine::geometryManager() const {
 }
 
 SafeImageWriter *CaptureEngine::imageWriter() const { return m_imageWriter; }
+
+void CaptureEngine::setCaptureOverrides(const CaptureOverrides &overrides) {
+  setCaptureOverrides(overrides.saveDirectory, overrides.fileNameTemplate,
+                      overrides.imageFormat, overrides.jpegQuality);
+}
+
+void CaptureEngine::setCaptureOverrides(const QString &saveDir,
+                                        const QString &fileNameTemplate,
+                                        const QString &imageFormat,
+                                        int quality) {
+  CaptureOverrides normalized;
+  normalized.saveDirectory = saveDir.trimmed();
+  normalized.fileNameTemplate = fileNameTemplate.trimmed();
+  QString fmt = imageFormat.trimmed().toLower();
+  if (fmt == QStringLiteral("jpeg")) {
+    fmt = QStringLiteral("jpg");
+  }
+  if (fmt == QStringLiteral("png") || fmt == QStringLiteral("jpg") ||
+      fmt == QStringLiteral("webp")) {
+    normalized.imageFormat = fmt;
+  }
+  if (quality > 0) {
+    normalized.jpegQuality = std::clamp(quality, 1, 100);
+  }
+  m_captureOverrides = normalized;
+}
+
+void CaptureEngine::clearCaptureOverrides() { m_captureOverrides = {}; }
+
+const CaptureOverrides &CaptureEngine::captureOverrides() const {
+  return m_captureOverrides;
+}
 
 bool CaptureEngine::hasLastRegion() const {
   if (!m_settings || !m_settings->lastRegion().isValid() ||
@@ -169,9 +207,10 @@ void CaptureEngine::requestMonitorCapture(int monitorIndex, int delaySeconds,
     return;
   }
 
-  m_pendingMonitorIndex =
+  const int clampedIndex =
       std::clamp(monitorIndex, 0, static_cast<int>(screens.size()) - 1);
-  startCaptureWorkflow(CaptureMode::Fullscreen, delaySeconds, action, false);
+  startCaptureWorkflow(CaptureMode::Fullscreen, delaySeconds, action, false,
+                       clampedIndex);
 }
 
 void CaptureEngine::requestScrollingCapture(int delaySeconds) {
@@ -181,15 +220,17 @@ void CaptureEngine::requestScrollingCapture(int delaySeconds) {
 
 void CaptureEngine::startCaptureWorkflow(CaptureMode mode, int delaySeconds,
                                          const QString &action,
-                                         bool isLastRegion) {
+                                         bool isLastRegion, int monitorIndex) {
   if (m_isCapturing) {
     cancelCapture();
   }
 
+  m_delayTimer.stop();
   m_isCapturing = true;
   m_pendingMode = mode;
   m_pendingAction = action;
   m_pendingLastRegion = isLastRegion;
+  m_pendingMonitorIndex = monitorIndex;
   m_portalFallbackAttempted = false;
   m_currentProvider = nullptr;
 
@@ -199,8 +240,9 @@ void CaptureEngine::startCaptureWorkflow(CaptureMode mode, int delaySeconds,
 
   // Give the compositor time to hide our window and any closing notification
   // popup (their fade-out animations) before the screen is read.
-  const int delayMs = delaySeconds > 0 ? (delaySeconds * 1000) : 400;
-  QTimer::singleShot(delayMs, this, [this, mode]() { executeCapture(mode); });
+  const int clampedDelay = std::clamp(delaySeconds, 0, 3600);
+  const int delayMs = clampedDelay > 0 ? (clampedDelay * 1000) : 400;
+  m_delayTimer.start(delayMs);
 }
 
 void CaptureEngine::executeCapture(CaptureMode mode) {
@@ -232,11 +274,22 @@ void CaptureEngine::handleProviderCaptureReady(const QImage &image,
   // Check if specific monitor capture was requested
   if (m_pendingMonitorIndex >= 0) {
     auto screens = QGuiApplication::screens();
-    if (m_pendingMonitorIndex < screens.size()) {
-      QRect screenGeom = screens[m_pendingMonitorIndex]->geometry();
-      QRect validGeom =
-          m_geometryManager->sanitizeRegion(screenGeom, image.size());
+    if (m_pendingMonitorIndex < static_cast<int>(screens.size())) {
+      const QRect screenGeom = screens[m_pendingMonitorIndex]->geometry();
+      const QRect canvasGeom =
+          m_geometryManager->logicalToVirtualCanvas(screenGeom);
+      const QRect mappedGeom = m_geometryManager->mapOverlayToImage(
+          canvasGeom, m_geometryManager->totalVirtualSize(), image.size());
+      const QRect validGeom =
+          m_geometryManager->sanitizeRegion(mappedGeom, image.size());
+      if (validGeom.isEmpty()) {
+        failCapture(tr("Seçilen monitör bölgesi geçersiz."),
+                    CaptureErrorCode::InvalidImage);
+        return;
+      }
       QImage monitorImg = image.copy(validGeom);
+      m_cachedDesktopFrame = monitorImg;
+      m_imageWriter->setCachedImage(monitorImg);
       m_pendingMonitorIndex = -1;
       saveAndProcessResult(monitorImg, CaptureMode::Fullscreen, validGeom,
                            m_pendingAction);
@@ -251,15 +304,28 @@ void CaptureEngine::handleProviderCaptureReady(const QImage &image,
 
   if (m_pendingMode == CaptureMode::Region) {
     if (m_pendingLastRegion) {
+      if (!m_settings) {
+        failCapture(tr("Önceki yakalama bölgesi ayarları okunamadı."),
+                    CaptureErrorCode::InvalidImage);
+        return;
+      }
       const QRect lastReg = m_settings->lastRegion();
+      const QSize savedFrameSize = m_settings->lastRegionFrameSize();
+      const QRect mappedReg =
+          (savedFrameSize.isValid() && !savedFrameSize.isEmpty() &&
+           savedFrameSize != image.size())
+              ? m_geometryManager->mapOverlayToImage(lastReg, savedFrameSize,
+                                                     image.size())
+              : lastReg;
       const QRect validReg =
-          m_geometryManager->sanitizeRegion(lastReg, image.size());
+          m_geometryManager->sanitizeRegion(mappedReg, image.size());
       if (validReg.isEmpty()) {
         failCapture(tr("Önceki yakalama bölgesi geçersiz."),
                     CaptureErrorCode::InvalidImage);
         return;
       }
       const QImage cropped = image.copy(validReg);
+      m_imageWriter->setCachedImage(cropped);
       saveAndProcessResult(cropped, CaptureMode::Region, validReg,
                            m_pendingAction);
       m_isCapturing = false;
@@ -338,6 +404,7 @@ void CaptureEngine::handleProviderCaptureFailed(const QString &errorMessage,
 void CaptureEngine::handleProviderCaptureCancelled() { cancelCapture(); }
 
 void CaptureEngine::failCapture(const QString &message, CaptureErrorCode code) {
+  m_delayTimer.stop();
   m_isCapturing = false;
   m_pendingLastRegion = false;
   m_pendingMonitorIndex = -1;
@@ -353,8 +420,12 @@ void CaptureEngine::failCapture(const QString &message, CaptureErrorCode code) {
 void CaptureEngine::processRegionSelected(int x, int y, int width, int height,
                                           const QString &action) {
   if (m_cachedDesktopFrame.isNull()) {
+    emit closeSniperOverlay();
     m_isCapturing = false;
+    m_pendingAction.clear();
     emit isCapturingChanged();
+    emit captureCancelled();
+    emit captureUiMayRestore();
     return;
   }
 
@@ -365,7 +436,9 @@ void CaptureEngine::processRegionSelected(int x, int y, int width, int height,
   if (targetRect.width() <= 2 || targetRect.height() <= 2) {
     emit closeSniperOverlay();
     m_isCapturing = false;
+    m_pendingAction.clear();
     emit isCapturingChanged();
+    emit captureCancelled();
     emit captureUiMayRestore();
     return;
   }
@@ -399,8 +472,20 @@ void CaptureEngine::processPolygonSelected(const QVariantList &points,
 
   QPolygonF polygon;
   for (const QVariant &ptVal : points) {
-    QVariantMap ptMap = ptVal.toMap();
-    polygon.append(QPointF(ptMap["x"].toDouble(), ptMap["y"].toDouble()));
+    const QVariantMap ptMap = ptVal.toMap();
+    bool xOk = false;
+    bool yOk = false;
+    const double px = ptMap["x"].toDouble(&xOk);
+    const double py = ptMap["y"].toDouble(&yOk);
+    if (!xOk || !yOk || !std::isfinite(px) || !std::isfinite(py)) {
+      continue;
+    }
+    polygon.append(QPointF(px, py));
+  }
+
+  if (polygon.size() < 3) {
+    cancelCapture();
+    return;
   }
 
   QRectF bRect = polygon.boundingRect();
@@ -439,20 +524,43 @@ void CaptureEngine::processPolygonSelected(const QVariantList &points,
 }
 
 void CaptureEngine::cancelCapture() {
+  if (m_cancelling) {
+    return;
+  }
+  if (!m_isCapturing) {
+    return;
+  }
+  m_cancelling = true;
+  m_delayTimer.stop();
+
   IScreenshotProvider *provider = m_currentProvider;
+  m_currentProvider = nullptr;
   if (provider) {
     provider->cancel();
   }
 
   emit closeSniperOverlay();
   m_isCapturing = false;
+  m_pendingLastRegion = false;
   m_pendingAction.clear();
   m_pendingMonitorIndex = -1;
-  m_currentProvider = nullptr;
   m_portalFallbackAttempted = false;
+  m_cancelling = false;
   emit isCapturingChanged();
   emit captureCancelled();
   emit captureUiMayRestore();
+}
+
+void CaptureEngine::finishForRecording() {
+  m_delayTimer.stop();
+  m_isCapturing = false;
+  m_pendingLastRegion = false;
+  m_pendingMonitorIndex = -1;
+  m_pendingAction.clear();
+  m_currentProvider = nullptr;
+  m_portalFallbackAttempted = false;
+  emit closeSniperOverlay();
+  emit isCapturingChanged();
 }
 
 bool CaptureEngine::saveAndProcessResult(const QImage &image,
@@ -481,16 +589,26 @@ bool CaptureEngine::saveAndProcessResult(const QImage &image,
   }
 
   if (shouldCopy) {
-    QClipboard *clipboard = QGuiApplication::clipboard();
-    clipboard->setImage(image);
-    copied = true;
+    if (QClipboard *clipboard = QGuiApplication::clipboard()) {
+      clipboard->setImage(image);
+      copied = true;
+    }
   }
 
   if (shouldSave) {
-    finalPath = m_settings->generateFullPath();
-    QString fmt = m_settings->imageFormat().toUpper();
-    int quality =
-        (fmt == "JPEG" || fmt == "JPG") ? m_settings->jpegQuality() : -1;
+    finalPath = m_settings->generateFullPathWithOverrides(m_captureOverrides);
+    const QString effectiveFormat = m_captureOverrides.imageFormat.isEmpty()
+                                        ? m_settings->imageFormat()
+                                        : m_captureOverrides.imageFormat;
+    const QString fmt = effectiveFormat.toUpper();
+    const int effectiveQuality = m_captureOverrides.jpegQuality > 0
+                                     ? m_captureOverrides.jpegQuality
+                                     : m_settings->jpegQuality();
+    const int quality =
+        (fmt == QStringLiteral("JPEG") || fmt == QStringLiteral("JPG") ||
+         fmt == QStringLiteral("WEBP"))
+            ? effectiveQuality
+            : -1;
 
     const SaveResult saveRes =
         m_imageWriter->writeImageAtomically(image, finalPath, fmt, quality);
@@ -504,8 +622,11 @@ bool CaptureEngine::saveAndProcessResult(const QImage &image,
         m_library->refresh();
       }
     } else {
+      finalPath.clear();
       emit captureError(saveRes.errorMessage);
-      emit captureErrorCode(saveRes.errorMessage, saveRes.errorCode);
+      if (!copied) {
+        emit captureErrorCode(saveRes.errorMessage, saveRes.errorCode);
+      }
     }
   }
 
@@ -523,6 +644,14 @@ bool CaptureEngine::copyImageToClipboard(const QString &filePath) {
   QImage img(filePath);
   if (!img.isNull()) {
     QGuiApplication::clipboard()->setImage(img);
+    return true;
+  }
+  return false;
+}
+
+bool CaptureEngine::copyTextToClipboard(const QString &text) {
+  if (QClipboard *clipboard = QGuiApplication::clipboard()) {
+    clipboard->setText(text);
     return true;
   }
   return false;

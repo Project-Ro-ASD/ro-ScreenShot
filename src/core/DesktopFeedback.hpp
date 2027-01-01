@@ -47,11 +47,14 @@ private:
   void notify(const QString &summary, const QString &body,
               const QStringList &actions = {},
               const QString &targetFilePath = {}, uchar urgency = 1,
-              int timeoutMs = -1);
+              int timeoutMs = -1, bool updateLastFilePath = true);
   void setupShutterSound();
 
   QSoundEffect m_shutterSound;
+  QString m_shutterSoundPath;
   uint m_lastNotificationId{0};
+  quint64 m_notificationGeneration{0};
+  quint64 m_closedGeneration{0};
   QString m_lastNotificationFilePath;
 };
 

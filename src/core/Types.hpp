@@ -20,7 +20,14 @@ Q_ENUM_NS(CaptureAction)
 enum class ImageFormat { Png, Jpeg, WebP };
 Q_ENUM_NS(ImageFormat)
 
-enum class DateFilter { All, Today, Yesterday, ThisWeek, ThisMonth };
+enum class DateFilter {
+  All = 0,
+  Today = 1,
+  Yesterday = 2,
+  ThisWeek = 3,
+  Last7Days = 4,
+  ThisMonth = 5
+};
 Q_ENUM_NS(DateFilter)
 
 enum class CaptureErrorCode {
@@ -111,7 +118,7 @@ struct ColorSample {
 };
 
 struct ShortcutItem {
-  ShortcutAction action;
+  ShortcutAction action{ShortcutAction::CaptureRegion};
   QString id;
   QString name;
   QString description;

@@ -33,6 +33,8 @@ public slots:
   Q_NOREPLY void CancelCapture();
   Q_NOREPLY void OpenLibrary();
   Q_NOREPLY void OpenSettings();
+  Q_NOREPLY void ToggleRecording();
+  Q_NOREPLY void StartColorPicker();
   Q_NOREPLY void Quit();
 
   bool IsCapturing() const;
@@ -46,6 +48,8 @@ signals:
   void CaptureCancelled();
   void openLibraryRequested();
   void openSettingsRequested();
+  void toggleRecordingRequested();
+  void startColorPickerRequested();
   void quitRequested();
 
 private:
@@ -57,7 +61,7 @@ class DBusService : public QObject {
 
 public:
   explicit DBusService(CaptureEngine *engine, QObject *parent = nullptr);
-  ~DBusService() override = default;
+  ~DBusService() override { unregisterService(); }
 
   bool registerService();
   void unregisterService();
@@ -66,6 +70,8 @@ public:
 signals:
   void openLibraryRequested();
   void openSettingsRequested();
+  void toggleRecordingRequested();
+  void startColorPickerRequested();
   void quitRequested();
 
 private:

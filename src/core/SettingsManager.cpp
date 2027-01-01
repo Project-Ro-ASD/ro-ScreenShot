@@ -4,6 +4,7 @@
 #include <QFileInfo>
 #include <QStandardPaths>
 #include <QUrl>
+#include <algorithm>
 
 namespace ro_screenshot {
 
@@ -42,14 +43,34 @@ SettingsManager::SettingsManager(QObject *parent)
 
 void SettingsManager::load() {
   m_saveDirectory =
-      m_settings.value(KEY_SAVE_DIR, defaultPicturesDir()).toString();
-  m_fileNameTemplate =
-      m_settings.value(KEY_TEMPLATE, "Ro-Shot_%Y-%m-%d_%H-%M-%S").toString();
+      m_settings.value(KEY_SAVE_DIR, defaultPicturesDir()).toString().trimmed();
+  if (m_saveDirectory.isEmpty()) {
+    m_saveDirectory = defaultPicturesDir();
+  }
+
+  QString tmpl = m_settings.value(KEY_TEMPLATE, "Ro-Shot_%Y-%m-%d_%H-%M-%S")
+                     .toString()
+                     .trimmed();
+  tmpl.replace(QLatin1Char('/'), QLatin1Char('_'));
+  tmpl.replace(QLatin1Char('\\'), QLatin1Char('_'));
+  tmpl.replace(QStringLiteral(".."), QStringLiteral("_"));
+  tmpl.remove(QLatin1Char('\0'));
+  if (tmpl.isEmpty()) {
+    tmpl = QStringLiteral("Ro-Shot_%Y-%m-%d_%H-%M-%S");
+  }
+  m_fileNameTemplate = tmpl;
+
   m_imageFormat = m_settings.value(KEY_FORMAT, "png").toString().toLower();
   if (m_imageFormat == "jpeg") {
     m_imageFormat = "jpg";
   }
-  m_jpegQuality = m_settings.value(KEY_JPEG_QUALITY, 90).toInt();
+  if (m_imageFormat != "png" && m_imageFormat != "jpg" &&
+      m_imageFormat != "webp") {
+    m_imageFormat = "png";
+  }
+
+  m_jpegQuality =
+      std::clamp(m_settings.value(KEY_JPEG_QUALITY, 90).toInt(), 1, 100);
   m_autoCopyToClipboard = m_settings.value(KEY_AUTO_COPY, true).toBool();
   m_autoSaveToDisk = m_settings.value(KEY_AUTO_SAVE, true).toBool();
   m_showFloatingThumbnail = m_settings.value(KEY_FLOATING_THUMB, true).toBool();
@@ -58,7 +79,8 @@ void SettingsManager::load() {
   m_createSubfoldersByMonth = m_settings.value(KEY_SUBFOLDERS, false).toBool();
   m_closeOverlayOnCapture = m_settings.value(KEY_CLOSE_OVERLAY, true).toBool();
   m_magnifierEnabled = m_settings.value(KEY_MAGNIFIER, true).toBool();
-  m_magnifierZoom = m_settings.value(KEY_MAGNIFIER_ZOOM, 8).toInt();
+  m_magnifierZoom =
+      std::clamp(m_settings.value(KEY_MAGNIFIER_ZOOM, 8).toInt(), 2, 16);
   m_lastRegion = m_settings.value(KEY_LAST_REGION).toRect();
   m_lastRegionFrameSize = m_settings.value(KEY_LAST_REGION_FRAME_SIZE).toSize();
 }
@@ -114,10 +136,16 @@ void SettingsManager::setSaveDirectory(const QString &dir) {
 QString SettingsManager::fileNameTemplate() const { return m_fileNameTemplate; }
 
 void SettingsManager::setFileNameTemplate(const QString &tmpl) {
-  if (m_fileNameTemplate != tmpl && !tmpl.isEmpty()) {
-    m_fileNameTemplate = tmpl;
+  QString sanitized = tmpl.trimmed();
+  sanitized.replace(QLatin1Char('/'), QLatin1Char('_'));
+  sanitized.replace(QLatin1Char('\\'), QLatin1Char('_'));
+  sanitized.replace(QStringLiteral(".."), QStringLiteral("_"));
+  sanitized.remove(QLatin1Char('\0'));
+  if (m_fileNameTemplate != sanitized && !sanitized.isEmpty()) {
+    m_fileNameTemplate = sanitized;
     m_settings.setValue(KEY_TEMPLATE, m_fileNameTemplate);
     emit fileNameTemplateChanged();
+    emit previewFileNameChanged();
   }
 }
 
@@ -135,6 +163,7 @@ void SettingsManager::setImageFormat(const QString &format) {
     m_imageFormat = fmt;
     m_settings.setValue(KEY_FORMAT, m_imageFormat);
     emit imageFormatChanged();
+    emit previewFileNameChanged();
   }
 }
 
@@ -293,7 +322,22 @@ void SettingsManager::setLastRegionGeometry(const QRect &region,
 }
 
 QString SettingsManager::formatFileName(const QDateTime &dt) const {
-  QString result = m_fileNameTemplate;
+  return formatFileNameWithOverrides({}, dt);
+}
+
+QString
+SettingsManager::formatFileNameWithOverrides(const CaptureOverrides &overrides,
+                                             const QDateTime &dt) const {
+  QString result = overrides.fileNameTemplate.trimmed();
+  result.replace(QLatin1Char('/'), QLatin1Char('_'));
+  result.replace(QLatin1Char('\\'), QLatin1Char('_'));
+  result.replace(QStringLiteral(".."), QStringLiteral("_"));
+  result.remove(QLatin1Char('\0'));
+  if (result.isEmpty()) {
+    result = m_fileNameTemplate;
+  }
+
+  result.replace("%ms", dt.toString("zzz"));
   result.replace("%Y", dt.toString("yyyy"));
   result.replace("%y", dt.toString("yy"));
   result.replace("%m", dt.toString("MM"));
@@ -301,22 +345,40 @@ QString SettingsManager::formatFileName(const QDateTime &dt) const {
   result.replace("%H", dt.toString("hh"));
   result.replace("%M", dt.toString("mm"));
   result.replace("%S", dt.toString("ss"));
-  result.replace("%ms", dt.toString("zzz"));
+  result.replace(QLatin1Char('/'), QLatin1Char('_'));
+  result.replace(QLatin1Char('\\'), QLatin1Char('_'));
+  result.replace(QStringLiteral(".."), QStringLiteral("_"));
+  result.remove(QLatin1Char('\0'));
 
-  QString ext = m_imageFormat;
-  if (ext == "jpeg") {
-    ext = "jpg";
+  QString ext = overrides.imageFormat.trimmed().toLower();
+  if (ext == QStringLiteral("jpeg")) {
+    ext = QStringLiteral("jpg");
   }
-  return result + "." + ext;
+  if (ext != QStringLiteral("png") && ext != QStringLiteral("jpg") &&
+      ext != QStringLiteral("webp")) {
+    ext = m_imageFormat;
+  }
+  if (ext == QStringLiteral("jpeg")) {
+    ext = QStringLiteral("jpg");
+  }
+  return result + QLatin1Char('.') + ext;
 }
 
 QString SettingsManager::generateFullPath(const QDateTime &dt) const {
-  QString dir = m_saveDirectory;
-  if (m_createSubfoldersByMonth) {
-    dir += "/" + dt.toString("yyyy-MM");
+  return generateFullPathWithOverrides({}, dt);
+}
+
+QString SettingsManager::generateFullPathWithOverrides(
+    const CaptureOverrides &overrides, const QDateTime &dt) const {
+  const QString dirOverride = overrides.saveDirectory.trimmed();
+  const bool hasDirOverride = !dirOverride.isEmpty();
+  QString dir = hasDirOverride ? dirOverride : m_saveDirectory;
+  if (!hasDirOverride && m_createSubfoldersByMonth) {
+    dir += QLatin1Char('/') + dt.toString(QStringLiteral("yyyy-MM"));
   }
   QDir().mkpath(dir);
-  QString requestedPath = dir + "/" + formatFileName(dt);
+  const QString requestedPath =
+      dir + QLatin1Char('/') + formatFileNameWithOverrides(overrides, dt);
   if (!QFileInfo::exists(requestedPath)) {
     return requestedPath;
   }
@@ -326,14 +388,15 @@ QString SettingsManager::generateFullPath(const QDateTime &dt) const {
   const QString suffix = requestedInfo.suffix();
   for (int copyIndex = 1; copyIndex < 10000; ++copyIndex) {
     const QString candidate =
-        dir + "/" + baseName + QStringLiteral("_%1").arg(copyIndex) +
+        dir + QLatin1Char('/') + baseName +
+        QStringLiteral("_%1").arg(copyIndex) +
         (suffix.isEmpty() ? QString() : QStringLiteral(".") + suffix);
     if (!QFileInfo::exists(candidate)) {
       return candidate;
     }
   }
 
-  return dir + "/" + baseName + "_" +
+  return dir + QLatin1Char('/') + baseName + QLatin1Char('_') +
          QString::number(QDateTime::currentMSecsSinceEpoch()) +
          (suffix.isEmpty() ? QString() : QStringLiteral(".") + suffix);
 }

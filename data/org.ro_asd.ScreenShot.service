@@ -1,0 +1,3 @@
+[D-BUS Service]
+Name=org.ro_asd.ScreenShot
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/ro-screenshot --tray

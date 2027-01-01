@@ -45,6 +45,15 @@ public:
   ScreenGeometryManager *geometryManager() const;
   SafeImageWriter *imageWriter() const;
 
+  // Ephemeral per-session / CLI capture overrides (never persisted to
+  // QSettings)
+  void setCaptureOverrides(const CaptureOverrides &overrides);
+  void setCaptureOverrides(const QString &saveDir,
+                           const QString &fileNameTemplate = {},
+                           const QString &imageFormat = {}, int quality = -1);
+  void clearCaptureOverrides();
+  const CaptureOverrides &captureOverrides() const;
+
   // Q_INVOKABLE Capture triggers
   Q_INVOKABLE void requestRegionCapture(int delaySeconds = 0);
   Q_INVOKABLE void requestFullscreenCapture(int delaySeconds = 0);
@@ -69,7 +78,9 @@ public:
   Q_INVOKABLE void processPolygonSelected(const QVariantList &points,
                                           const QString &action = QString());
   Q_INVOKABLE void cancelCapture();
+  Q_INVOKABLE void finishForRecording();
   Q_INVOKABLE bool copyImageToClipboard(const QString &filePath);
+  Q_INVOKABLE bool copyTextToClipboard(const QString &text);
   Q_INVOKABLE bool saveImageAs(const QString &sourcePath,
                                const QString &destinationPath);
 
@@ -107,7 +118,8 @@ private slots:
 private:
   IScreenshotProvider *activeProvider() const;
   void startCaptureWorkflow(CaptureMode mode, int delaySeconds,
-                            const QString &action, bool isLastRegion);
+                            const QString &action, bool isLastRegion,
+                            int monitorIndex = -1);
   void executeCapture(CaptureMode mode);
   void failCapture(const QString &message,
                    CaptureErrorCode code = CaptureErrorCode::Unknown);
@@ -125,7 +137,9 @@ private:
   IScreenshotProvider *m_currentProvider{nullptr};
 
   bool m_isCapturing{false};
+  bool m_cancelling{false};
   bool m_portalFallbackAttempted{false};
+  QTimer m_delayTimer;
   QString m_lastCapturedFilePath;
   QString m_frozenFramePath;
   QImage m_cachedDesktopFrame;
@@ -133,6 +147,7 @@ private:
   QString m_pendingAction;
   bool m_pendingLastRegion{false};
   int m_pendingMonitorIndex{-1};
+  CaptureOverrides m_captureOverrides;
 };
 
 } // namespace ro_screenshot

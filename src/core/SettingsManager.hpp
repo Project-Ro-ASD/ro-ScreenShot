@@ -10,6 +10,18 @@
 
 namespace ro_screenshot {
 
+struct CaptureOverrides {
+  QString saveDirectory;
+  QString fileNameTemplate;
+  QString imageFormat;
+  int jpegQuality{-1}; // 1-100 when set; <= 0 uses SettingsManager value
+
+  bool hasAny() const {
+    return !saveDirectory.isEmpty() || !fileNameTemplate.isEmpty() ||
+           !imageFormat.isEmpty() || jpegQuality > 0;
+  }
+};
+
 class SettingsManager : public QObject {
   Q_OBJECT
 
@@ -41,7 +53,7 @@ class SettingsManager : public QObject {
   Q_PROPERTY(int magnifierZoom READ magnifierZoom WRITE setMagnifierZoom NOTIFY
                  magnifierZoomChanged)
   Q_PROPERTY(QString previewFileName READ previewFileName NOTIFY
-                 fileNameTemplateChanged)
+                 previewFileNameChanged)
   Q_PROPERTY(QRect lastRegion READ lastRegion WRITE setLastRegion NOTIFY
                  lastRegionChanged)
   Q_PROPERTY(QSize lastRegionFrameSize READ lastRegionFrameSize NOTIFY
@@ -99,6 +111,12 @@ public:
   formatFileName(const QDateTime &dt = QDateTime::currentDateTime()) const;
   Q_INVOKABLE QString
   generateFullPath(const QDateTime &dt = QDateTime::currentDateTime()) const;
+  QString formatFileNameWithOverrides(
+      const CaptureOverrides &overrides,
+      const QDateTime &dt = QDateTime::currentDateTime()) const;
+  QString generateFullPathWithOverrides(
+      const CaptureOverrides &overrides,
+      const QDateTime &dt = QDateTime::currentDateTime()) const;
   Q_INVOKABLE QString previewFileName() const;
   Q_INVOKABLE void openSaveDirectory() const;
   Q_INVOKABLE void resetToDefaults();
@@ -107,6 +125,7 @@ public:
 signals:
   void saveDirectoryChanged();
   void fileNameTemplateChanged();
+  void previewFileNameChanged();
   void imageFormatChanged();
   void jpegQualityChanged();
   void autoCopyToClipboardChanged();

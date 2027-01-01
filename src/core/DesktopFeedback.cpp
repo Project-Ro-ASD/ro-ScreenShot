@@ -1,17 +1,18 @@
 #include "DesktopFeedback.hpp"
 
 #include <QDBusConnection>
-#include <QDBusInterface>
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
-#include <QDesktopServices>
+#include <QDBusVariant>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QProcess>
+#include <QStandardPaths>
 #include <QUrl>
+#include <algorithm>
 
 namespace ro_screenshot {
 
@@ -39,32 +40,61 @@ DesktopFeedback::DesktopFeedback(QObject *parent) : QObject(parent) {
 
 void DesktopFeedback::setupShutterSound() {
   // QSoundEffect in Qt 6 requires uncompressed PCM WAV files
-  const QStringList candidatePaths = {
+  const QStringList wavCandidates = {
       QStringLiteral("/usr/share/sounds/freedesktop/stereo/camera-shutter.wav"),
+      QStringLiteral("/usr/share/sounds/freedesktop/stereo/screen-capture.wav"),
       QStringLiteral(
           "/usr/share/sounds/gnome/default/alerts/camera-shutter.wav"),
       QStringLiteral("/usr/share/sounds/oxygen/stereo/camera-shutter.wav")};
 
-  for (const QString &path : candidatePaths) {
+  for (const QString &path : wavCandidates) {
     if (QFile::exists(path)) {
       m_shutterSound.setSource(QUrl::fromLocalFile(path));
       m_shutterSound.setVolume(0.45F);
-      break;
+      m_shutterSoundPath = path;
+      return;
+    }
+  }
+
+  // Modern Linux sound themes (freedesktop / oxygen / ocean) typically ship
+  // Ogg Vorbis (.oga / .ogg) assets.
+  const QStringList oggCandidates = {
+      QStringLiteral("/usr/share/sounds/freedesktop/stereo/camera-shutter.oga"),
+      QStringLiteral("/usr/share/sounds/freedesktop/stereo/screen-capture.oga"),
+      QStringLiteral("/usr/share/sounds/freedesktop/stereo/camera-shutter.ogg"),
+      QStringLiteral("/usr/share/sounds/freedesktop/stereo/screen-capture.ogg"),
+      QStringLiteral(
+          "/usr/share/sounds/gnome/default/alerts/camera-shutter.ogg"),
+      QStringLiteral("/usr/share/sounds/oxygen/stereo/camera-shutter.ogg"),
+      QStringLiteral("/usr/share/sounds/ocean/stereo/camera-shutter.oga")};
+
+  for (const QString &path : oggCandidates) {
+    if (QFile::exists(path)) {
+      m_shutterSoundPath = path;
+      return;
     }
   }
 }
 
 bool DesktopFeedback::isDoNotDisturbActive() const {
-  QDBusInterface notificationService(
+  QDBusConnection bus = QDBusConnection::sessionBus();
+  if (!bus.isConnected()) {
+    return false;
+  }
+  QDBusMessage msg = QDBusMessage::createMethodCall(
       QString::fromLatin1(notificationsService),
       QString::fromLatin1(notificationsPath),
-      QString::fromLatin1(notificationsInterface),
-      QDBusConnection::sessionBus());
-  if (notificationService.isValid()) {
-    const QVariant inhibited = notificationService.property("Inhibited");
-    if (inhibited.isValid() && inhibited.toBool()) {
-      return true;
+      QStringLiteral("org.freedesktop.DBus.Properties"), QStringLiteral("Get"));
+  msg << QString::fromLatin1(notificationsInterface)
+      << QStringLiteral("Inhibited");
+  const QDBusMessage reply = bus.call(msg, QDBus::Block, 250);
+  if (reply.type() == QDBusMessage::ReplyMessage &&
+      !reply.arguments().isEmpty()) {
+    const QVariant arg = reply.arguments().first();
+    if (arg.canConvert<QDBusVariant>()) {
+      return arg.value<QDBusVariant>().variant().toBool();
     }
+    return arg.toBool();
   }
   return false;
 }
@@ -99,13 +129,14 @@ void DesktopFeedback::showCaptureSuccess(const QString &filePath,
 void DesktopFeedback::showError(const QString &message,
                                 CaptureErrorCode /*code*/) {
   // Hata, kullanıcı kapatana kadar ekranda kalır (zaman aşımı 0).
-  notify(tr("Ekran görüntüsü alınamadı"), message, {}, {}, urgencyNormal, 0);
+  notify(tr("Ekran görüntüsü alınamadı"), message, {}, {}, urgencyNormal, 0,
+         false);
 }
 
 void DesktopFeedback::showProgress(int percent, const QString &statusText) {
   // Aynı bildirim güncellenir (replaces_id); her adımda yenisi açılmaz.
-  notify(tr("İşleniyor (%1%)").arg(percent), statusText, {}, {}, urgencyLow,
-         -1);
+  notify(tr("İşleniyor (%1%)").arg(percent), statusText, {}, {}, urgencyLow, -1,
+         false);
 }
 
 void DesktopFeedback::playShutter() {
@@ -117,14 +148,36 @@ void DesktopFeedback::playShutter() {
     m_shutterSound.play();
     return;
   }
+  if (!m_shutterSoundPath.isEmpty() && QFile::exists(m_shutterSoundPath)) {
+    if (!QStandardPaths::findExecutable(QStringLiteral("pw-play")).isEmpty()) {
+      QProcess::startDetached(QStringLiteral("pw-play"), {m_shutterSoundPath});
+      return;
+    }
+    if (!QStandardPaths::findExecutable(QStringLiteral("paplay")).isEmpty()) {
+      QProcess::startDetached(QStringLiteral("paplay"), {m_shutterSoundPath});
+      return;
+    }
+    if (!QStandardPaths::findExecutable(QStringLiteral("canberra-gtk-play"))
+             .isEmpty()) {
+      QProcess::startDetached(QStringLiteral("canberra-gtk-play"),
+                              {QStringLiteral("-f"), m_shutterSoundPath,
+                               QStringLiteral("-d"),
+                               QStringLiteral("ro-ScreenShot")});
+      return;
+    }
+  }
   // Native freedesktop sound event fallback for modern Linux desktops
-  QProcess::startDetached(
-      QStringLiteral("canberra-gtk-play"),
-      {QStringLiteral("-i"), QStringLiteral("screen-capture"),
-       QStringLiteral("-d"), QStringLiteral("ro-ScreenShot")});
+  if (!QStandardPaths::findExecutable(QStringLiteral("canberra-gtk-play"))
+           .isEmpty()) {
+    QProcess::startDetached(
+        QStringLiteral("canberra-gtk-play"),
+        {QStringLiteral("-i"), QStringLiteral("screen-capture"),
+         QStringLiteral("-d"), QStringLiteral("ro-ScreenShot")});
+  }
 }
 
 void DesktopFeedback::closeLastNotification() {
+  m_closedGeneration = m_notificationGeneration;
   if (m_lastNotificationId == 0) {
     return;
   }
@@ -142,17 +195,15 @@ void DesktopFeedback::closeLastNotification() {
 void DesktopFeedback::notify(const QString &summary, const QString &body,
                              const QStringList &actions,
                              const QString &targetFilePath, uchar urgency,
-                             int timeoutMs) {
-  QDBusInterface notificationService(
-      QString::fromLatin1(notificationsService),
-      QString::fromLatin1(notificationsPath),
-      QString::fromLatin1(notificationsInterface),
-      QDBusConnection::sessionBus());
-  if (!notificationService.isValid()) {
+                             int timeoutMs, bool updateLastFilePath) {
+  QDBusConnection bus = QDBusConnection::sessionBus();
+  if (!bus.isConnected()) {
     return;
   }
 
-  m_lastNotificationFilePath = targetFilePath;
+  if (updateLastFilePath) {
+    m_lastNotificationFilePath = targetFilePath;
+  }
 
   QVariantMap hints;
   hints.insert(QStringLiteral("desktop-entry"),
@@ -167,16 +218,36 @@ void DesktopFeedback::notify(const QString &summary, const QString &body,
 
   // Önceki bildirim hâlâ açıksa onun yerine geçer; kapanmışsa sunucu yeni
   // kimlik verir.
-  const QDBusPendingCall call = notificationService.asyncCall(
-      QStringLiteral("Notify"), QGuiApplication::applicationDisplayName(),
-      m_lastNotificationId, QString::fromLatin1(desktopEntry), summary, body,
-      actions, hints, timeoutMs);
+  QDBusMessage msg = QDBusMessage::createMethodCall(
+      QString::fromLatin1(notificationsService),
+      QString::fromLatin1(notificationsPath),
+      QString::fromLatin1(notificationsInterface), QStringLiteral("Notify"));
+  msg << QGuiApplication::applicationDisplayName() << m_lastNotificationId
+      << QString::fromLatin1(desktopEntry) << summary << body << actions
+      << hints << timeoutMs;
+
+  const quint64 generation = ++m_notificationGeneration;
+  const QDBusPendingCall call = bus.asyncCall(msg);
   auto *watcher = new QDBusPendingCallWatcher(call, this);
   connect(watcher, &QDBusPendingCallWatcher::finished, this,
-          [this](QDBusPendingCallWatcher *w) {
+          [this, generation](QDBusPendingCallWatcher *w) {
             const QDBusPendingReply<uint> reply = *w;
-            if (reply.isValid())
-              m_lastNotificationId = reply.value();
+            if (reply.isValid()) {
+              const uint id = reply.value();
+              if (generation <= m_closedGeneration) {
+                if (id != 0) {
+                  QDBusMessage closeMsg = QDBusMessage::createMethodCall(
+                      QString::fromLatin1(notificationsService),
+                      QString::fromLatin1(notificationsPath),
+                      QString::fromLatin1(notificationsInterface),
+                      QStringLiteral("CloseNotification"));
+                  closeMsg << id;
+                  QDBusConnection::sessionBus().asyncCall(closeMsg);
+                }
+              } else {
+                m_lastNotificationId = id;
+              }
+            }
             w->deleteLater();
           });
 }
@@ -192,54 +263,61 @@ void DesktopFeedback::handleNotificationAction(uint id,
 
   if (actionKey == QStringLiteral("open_folder")) {
     if (!m_lastNotificationFilePath.isEmpty()) {
-      const QFileInfo fi(m_lastNotificationFilePath);
-      QDesktopServices::openUrl(QUrl::fromLocalFile(fi.absolutePath()));
+      emit openFolderRequested(m_lastNotificationFilePath);
     }
   } else if (actionKey == QStringLiteral("default") ||
              actionKey == QStringLiteral("open_file")) {
     if (!m_lastNotificationFilePath.isEmpty()) {
-      QDesktopServices::openUrl(
-          QUrl::fromLocalFile(m_lastNotificationFilePath));
+      emit openFileRequested(m_lastNotificationFilePath);
     }
   } else if (actionKey == QStringLiteral("copy")) {
-    emit copyImageRequested(m_lastNotificationFilePath);
+    if (!m_lastNotificationFilePath.isEmpty()) {
+      emit copyImageRequested(m_lastNotificationFilePath);
+    }
   }
 }
 
 ColorSample DesktopFeedback::sampleColor(const QColor &color) {
+  const QColor safeColor = color.isValid() ? color : QColor(0, 0, 0);
+  const int hue = std::max(0, safeColor.hslHue());
+  const int sat =
+      std::clamp(qRound(safeColor.hslSaturationF() * 100.0), 0, 100);
+  const int light = std::clamp(qRound(safeColor.lightnessF() * 100.0), 0, 100);
+
   ColorSample sample;
-  sample.hex = color.name(QColor::HexRgb).toUpper();
+  sample.hex = safeColor.name(QColor::HexRgb).toUpper();
   sample.rgb = QStringLiteral("rgb(%1, %2, %3)")
-                   .arg(color.red())
-                   .arg(color.green())
-                   .arg(color.blue());
-  sample.hsl = QStringLiteral("hsl(%1, %2%, %3%)")
-                   .arg(std::max(0, color.hslHue()))
-                   .arg(static_cast<int>(color.hslSaturationF() * 100))
-                   .arg(static_cast<int>(color.lightnessF() * 100));
-  sample.red = color.red();
-  sample.green = color.green();
-  sample.blue = color.blue();
-  sample.alpha = color.alpha();
+                   .arg(safeColor.red())
+                   .arg(safeColor.green())
+                   .arg(safeColor.blue());
+  sample.hsl = QStringLiteral("hsl(%1, %2%, %3%)").arg(hue).arg(sat).arg(light);
+  sample.red = safeColor.red();
+  sample.green = safeColor.green();
+  sample.blue = safeColor.blue();
+  sample.alpha = safeColor.alpha();
   return sample;
 }
 
 QString DesktopFeedback::formatColor(const QColor &color, ColorFormat format) {
+  const QColor safeColor = color.isValid() ? color : QColor(0, 0, 0);
   switch (format) {
   case ColorFormat::Hex:
-    return color.name(QColor::HexRgb).toUpper();
+    return safeColor.name(QColor::HexRgb).toUpper();
   case ColorFormat::Rgb:
     return QStringLiteral("rgb(%1, %2, %3)")
-        .arg(color.red())
-        .arg(color.green())
-        .arg(color.blue());
-  case ColorFormat::Hsl:
-    return QStringLiteral("hsl(%1, %2%, %3%)")
-        .arg(std::max(0, color.hslHue()))
-        .arg(static_cast<int>(color.hslSaturationF() * 100))
-        .arg(static_cast<int>(color.lightnessF() * 100));
+        .arg(safeColor.red())
+        .arg(safeColor.green())
+        .arg(safeColor.blue());
+  case ColorFormat::Hsl: {
+    const int hue = std::max(0, safeColor.hslHue());
+    const int sat =
+        std::clamp(qRound(safeColor.hslSaturationF() * 100.0), 0, 100);
+    const int light =
+        std::clamp(qRound(safeColor.lightnessF() * 100.0), 0, 100);
+    return QStringLiteral("hsl(%1, %2%, %3%)").arg(hue).arg(sat).arg(light);
   }
-  return color.name(QColor::HexRgb).toUpper();
+  }
+  return safeColor.name(QColor::HexRgb).toUpper();
 }
 
 } // namespace ro_screenshot

@@ -22,6 +22,7 @@
 #include <QDBusInterface>
 #include <QDBusReply>
 #include <QDebug>
+#include <QDesktopServices>
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
@@ -29,6 +30,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLoggingCategory>
+#include <QPointer>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
 #include <QQmlContext>
@@ -38,6 +40,7 @@
 #include <QQuickWindow>
 #include <QTimer>
 #include <QTranslator>
+#include <QUrl>
 #include <iostream>
 
 using namespace ro_screenshot;
@@ -100,6 +103,8 @@ int main(int argc, char *argv[]) {
       "json", "Sonuçları yapılandırılmış JSON olarak döndür.");
   QCommandLineOption colorPickerOption("color-picker",
                                        "Renk seçici damlalık modunu başlat.");
+  QCommandLineOption recordOption("record",
+                                  "Ekran kaydını başlat veya durdur.");
   QCommandLineOption genShortcutsOption(
       "generate-shortcuts",
       "Kısayol yapılandırmasını yazdır (gnome, hyprland, sway, kde).", "ortam");
@@ -125,6 +130,7 @@ int main(int argc, char *argv[]) {
   parser.addOption(stdoutOption);
   parser.addOption(jsonOption);
   parser.addOption(colorPickerOption);
+  parser.addOption(recordOption);
   parser.addOption(genShortcutsOption);
   parser.addOption(autostartOption);
   parser.addOption(trayOption);
@@ -188,6 +194,11 @@ int main(int argc, char *argv[]) {
     return static_cast<int>(StructuredExitCode::InvalidArguments);
   }
 
+  if (parser.isSet(jsonOption) && parser.isSet(stdoutOption)) {
+    qCritical("--json and --stdout cannot be used together.");
+    return static_cast<int>(StructuredExitCode::InvalidArguments);
+  }
+
   if (parser.isSet(formatOption)) {
     const QString format = parser.value(formatOption).toLower();
     if (format != QStringLiteral("png") && format != QStringLiteral("jpg") &&
@@ -216,73 +227,97 @@ int main(int argc, char *argv[]) {
       parser.isSet(windowOption) || parser.isSet(lastRegionOption) ||
       parser.isSet(colorPickerOption) || parser.isSet(delayOption);
 
-  // Check if an instance is already running via D-Bus
-  QDBusInterface iface("org.ro_asd.ScreenShot", "/org/ro_asd/ScreenShot",
-                       "org.ro_asd.ScreenShot", QDBusConnection::sessionBus());
-  if (iface.isValid()) {
-    const auto dispatchCapture = [&iface, delaySec,
-                                  captureAction](const QString &defaultMethod,
-                                                 const QString &actionMethod) {
-      if (captureAction.isEmpty()) {
-        iface.call(QDBus::NoBlock, defaultMethod, delaySec);
-      } else {
-        iface.call(QDBus::NoBlock, actionMethod, delaySec, captureAction);
-      }
-    };
+  const bool bypassSingleInstanceDBus =
+      parser.isSet(stdoutOption) || parser.isSet(jsonOption) ||
+      parser.isSet(renderOption) || parser.isSet(outputOption) ||
+      parser.isSet(formatOption) || parser.isSet(qualityOption);
 
-    if (parser.isSet(lastRegionOption)) {
-      dispatchCapture(QStringLiteral("CaptureLastRegion"),
-                      QStringLiteral("CaptureLastRegionWithAction"));
-      return static_cast<int>(StructuredExitCode::Success);
-    } else if (parser.isSet(regionOption) || parser.isSet(delayOption) ||
-               parser.isSet(colorPickerOption)) {
-      dispatchCapture(QStringLiteral("CaptureRegion"),
-                      QStringLiteral("CaptureRegionWithAction"));
-      return static_cast<int>(StructuredExitCode::Success);
-    } else if (parser.isSet(fullscreenOption)) {
-      dispatchCapture(QStringLiteral("CaptureFullscreen"),
-                      QStringLiteral("CaptureFullscreenWithAction"));
-      return static_cast<int>(StructuredExitCode::Success);
-    } else if (parser.isSet(windowOption)) {
-      dispatchCapture(QStringLiteral("CaptureWindow"),
-                      QStringLiteral("CaptureWindowWithAction"));
-      return static_cast<int>(StructuredExitCode::Success);
-    } else if (parser.isSet(settingsOption)) {
-      iface.call(QDBus::NoBlock, "OpenSettings");
-      return static_cast<int>(StructuredExitCode::Success);
-    } else {
-      iface.call(QDBus::NoBlock, "OpenLibrary");
-      return static_cast<int>(StructuredExitCode::Success);
+  // Check if an instance is already running via D-Bus
+  if (!bypassSingleInstanceDBus) {
+    QDBusInterface iface("org.ro_asd.ScreenShot", "/org/ro_asd/ScreenShot",
+                         "org.ro_asd.ScreenShot",
+                         QDBusConnection::sessionBus());
+    if (iface.isValid()) {
+      const auto dispatchCapture =
+          [&iface, delaySec, captureAction](const QString &defaultMethod,
+                                            const QString &actionMethod) {
+            if (captureAction.isEmpty()) {
+              iface.call(QDBus::NoBlock, defaultMethod, delaySec);
+            } else {
+              iface.call(QDBus::NoBlock, actionMethod, delaySec, captureAction);
+            }
+          };
+
+      if (parser.isSet(lastRegionOption)) {
+        dispatchCapture(QStringLiteral("CaptureLastRegion"),
+                        QStringLiteral("CaptureLastRegionWithAction"));
+        return static_cast<int>(StructuredExitCode::Success);
+      } else if (parser.isSet(fullscreenOption)) {
+        dispatchCapture(QStringLiteral("CaptureFullscreen"),
+                        QStringLiteral("CaptureFullscreenWithAction"));
+        return static_cast<int>(StructuredExitCode::Success);
+      } else if (parser.isSet(windowOption)) {
+        dispatchCapture(QStringLiteral("CaptureWindow"),
+                        QStringLiteral("CaptureWindowWithAction"));
+        return static_cast<int>(StructuredExitCode::Success);
+      } else if (parser.isSet(colorPickerOption)) {
+        iface.call(QDBus::NoBlock, QStringLiteral("StartColorPicker"));
+        return static_cast<int>(StructuredExitCode::Success);
+      } else if (parser.isSet(recordOption)) {
+        iface.call(QDBus::NoBlock, QStringLiteral("ToggleRecording"));
+        return static_cast<int>(StructuredExitCode::Success);
+      } else if (parser.isSet(regionOption) || parser.isSet(delayOption)) {
+        dispatchCapture(QStringLiteral("CaptureRegion"),
+                        QStringLiteral("CaptureRegionWithAction"));
+        return static_cast<int>(StructuredExitCode::Success);
+      } else if (parser.isSet(settingsOption)) {
+        iface.call(QDBus::NoBlock, QStringLiteral("OpenSettings"));
+        return static_cast<int>(StructuredExitCode::Success);
+      } else {
+        iface.call(QDBus::NoBlock, QStringLiteral("OpenLibrary"));
+        return static_cast<int>(StructuredExitCode::Success);
+      }
     }
   }
 
   // First instance initialization
   SettingsManager settingsManager;
 
-  // CLI overrides for settings
+  // Ephemeral CLI overrides (not persisted to QSettings)
+  CaptureOverrides cliOverrides;
   if (parser.isSet(outputOption)) {
     const QString outVal = parser.value(outputOption);
     const QFileInfo fi(outVal);
-    if (fi.isDir()) {
-      settingsManager.setSaveDirectory(fi.absoluteFilePath());
+    if (fi.isDir() || outVal.endsWith(QLatin1Char('/'))) {
+      cliOverrides.saveDirectory = fi.absoluteFilePath();
     } else {
-      settingsManager.setSaveDirectory(fi.absolutePath());
-      settingsManager.setFileNameTemplate(fi.completeBaseName());
-      if (!fi.suffix().isEmpty()) {
-        settingsManager.setImageFormat(fi.suffix());
+      cliOverrides.saveDirectory = fi.absolutePath();
+      const QString suffix = fi.suffix().toLower();
+      const bool hasImageSuffix =
+          suffix == QStringLiteral("png") || suffix == QStringLiteral("jpg") ||
+          suffix == QStringLiteral("jpeg") || suffix == QStringLiteral("webp");
+      if (hasImageSuffix) {
+        if (!fi.completeBaseName().isEmpty()) {
+          cliOverrides.fileNameTemplate = fi.completeBaseName();
+        }
+        cliOverrides.imageFormat = suffix;
+      } else if (!fi.fileName().isEmpty()) {
+        cliOverrides.fileNameTemplate = fi.fileName();
       }
     }
   }
   if (parser.isSet(formatOption)) {
-    settingsManager.setImageFormat(parser.value(formatOption));
+    cliOverrides.imageFormat = parser.value(formatOption).toLower();
   }
   if (parser.isSet(qualityOption)) {
-    const int qVal = parser.value(qualityOption).toInt();
-    settingsManager.setJpegQuality(qVal);
+    cliOverrides.jpegQuality = parser.value(qualityOption).toInt();
   }
 
   LibraryManager libraryManager(&settingsManager);
   CaptureEngine captureEngine(&settingsManager, &libraryManager);
+  if (cliOverrides.hasAny()) {
+    captureEngine.setCaptureOverrides(cliOverrides);
+  }
   DesktopFeedback desktopFeedback;
   ShortcutManager shortcutManager;
   AutostartManager autostartManager;
@@ -293,24 +328,35 @@ int main(int argc, char *argv[]) {
   EphemeralShotManager ephemeralManager;
   LivePresentationOverlay presentationOverlay;
 
+  bool trayInitialized = false;
   if (parser.isSet(trayOption)) {
-    systemTrayManager.initTray();
+    trayInitialized = systemTrayManager.initTray();
+    if (!trayInitialized) {
+      qWarning() << "[tray] System tray registration unavailable; falling back "
+                    "to visible main window.";
+    }
   }
 
   DBusService dbusService(&captureEngine);
-  if (!dbusService.registerService()) {
+  if (!bypassSingleInstanceDBus && !dbusService.registerService()) {
     qWarning() << "[dbus] Single-instance service registration failed; "
                   "continuing without D-Bus command routing.";
   }
 
   QTranslator translator;
+  LanguageManager languageManager(&app, nullptr, &translator);
+  qmlRegisterSingletonInstance("ro_screenshot", 1, 0, "LanguageManager",
+                               &languageManager);
+  UiPreferencesManager uiPreferencesManager;
+  qmlRegisterSingletonInstance("ro_screenshot", 1, 0, "UiPreferencesManager",
+                               &uiPreferencesManager);
   QQmlApplicationEngine engine;
+  languageManager.setEngine(&engine);
+  engine.rootContext()->setContextProperty("UiPreferencesManager",
+                                           &uiPreferencesManager);
   engine.addImageProvider(QStringLiteral("ro-theme-icon"),
                           new ThemeIconProvider);
 
-  LanguageManager languageManager(&app, &engine, &translator);
-  qmlRegisterSingletonInstance("ro_screenshot", 1, 0, "LanguageManager",
-                               &languageManager);
   // Görünen ad ana pencere başlığıyla aynı çeviriyi kullanır ve dil
   // değiştiğinde güncellenir.
   const auto updateDisplayName = [&app]() {
@@ -321,15 +367,13 @@ int main(int argc, char *argv[]) {
   QObject::connect(&languageManager, &LanguageManager::currentLanguageChanged,
                    &app, updateDisplayName);
 
-  UiPreferencesManager uiPreferencesManager;
-  qmlRegisterSingletonInstance("ro_screenshot", 1, 0, "UiPreferencesManager",
-                               &uiPreferencesManager);
-
   engine.rootContext()->setContextProperty("settingsManager", &settingsManager);
   engine.rootContext()->setContextProperty("libraryManager", &libraryManager);
   engine.rootContext()->setContextProperty("captureEngine", &captureEngine);
   engine.rootContext()->setContextProperty("languageManager", &languageManager);
   engine.rootContext()->setContextProperty("shortcutManager", &shortcutManager);
+  engine.rootContext()->setContextProperty("autostartManager",
+                                           &autostartManager);
   engine.rootContext()->setContextProperty("screenRecorderEngine",
                                            &screenRecorderEngine);
   engine.rootContext()->setContextProperty("vaultManager", &vaultManager);
@@ -338,8 +382,6 @@ int main(int argc, char *argv[]) {
   engine.rootContext()->setContextProperty("ephemeralManager",
                                            &ephemeralManager);
   engine.rootContext()->setContextProperty("presentationOverlay",
-                                           &presentationOverlay);
-  engine.rootContext()->setContextProperty("livePresentationOverlay",
                                            &presentationOverlay);
 
   // Load Main Hub using modern QML module API
@@ -355,13 +397,83 @@ int main(int argc, char *argv[]) {
     return static_cast<int>(StructuredExitCode::GeneralError);
   }
 
-  QObject *rootObject = engine.rootObjects().first();
-  QQuickWindow *mainWindow = qobject_cast<QQuickWindow *>(rootObject);
+  QPointer<QObject> rootObject = engine.rootObjects().first();
+  QPointer<QQuickWindow> mainWindow =
+      qobject_cast<QQuickWindow *>(rootObject.data());
   const bool captureOnlyLaunch = hasCaptureRequest;
+
+  if (parser.isSet(trayOption) && trayInitialized && mainWindow &&
+      !parser.isSet(libraryOption) && !parser.isSet(settingsOption)) {
+    mainWindow->hide();
+  }
+
+  // Output handling for stdout and JSON
+  const bool wantsStdout = parser.isSet(stdoutOption);
+  const bool wantsJson = parser.isSet(jsonOption);
+  StructuredExitCode captureExitCode = StructuredExitCode::Success;
+  bool jsonEmittedForCapture = false;
+  bool colorPickerOnly = parser.isSet(colorPickerOption);
+  bool colorPickedSuccessfully = false;
+
+  // Progress notification gate: only show desktop progress notifications for
+  // long delayed captures so instant captures are never cluttered or polluted.
+  QTimer progressDelayTimer;
+  progressDelayTimer.setSingleShot(true);
+  bool isLongDelayedCapture = false;
+  int pendingProgressPercent = 0;
+  QString pendingProgressStatus;
+
+  QObject::connect(&progressDelayTimer, &QTimer::timeout, &app,
+                   [&settingsManager, &desktopFeedback, &isLongDelayedCapture,
+                    &pendingProgressPercent, &pendingProgressStatus]() {
+                     isLongDelayedCapture = true;
+                     if (settingsManager.showNotification()) {
+                       desktopFeedback.showProgress(pendingProgressPercent,
+                                                    pendingProgressStatus);
+                     }
+                   });
+
+  QObject::connect(
+      &captureEngine, &CaptureEngine::captureProgress, &app,
+      [&settingsManager, &desktopFeedback, &progressDelayTimer,
+       &isLongDelayedCapture, &pendingProgressPercent,
+       &pendingProgressStatus](int percent, const QString &statusText) {
+        if (percent <= 10) {
+          pendingProgressPercent = percent;
+          pendingProgressStatus = statusText;
+          isLongDelayedCapture = false;
+          progressDelayTimer.start(1000);
+          return;
+        }
+        if (progressDelayTimer.isActive()) {
+          progressDelayTimer.stop();
+        }
+        if (!isLongDelayedCapture) {
+          return;
+        }
+        if (percent >= 100) {
+          isLongDelayedCapture = false;
+          return;
+        }
+        if (percent == 30) {
+          desktopFeedback.closeLastNotification();
+          return;
+        }
+        if (settingsManager.showNotification()) {
+          desktopFeedback.showProgress(percent, statusText);
+        }
+      });
 
   // Hide UI on capture
   QObject::connect(&captureEngine, &CaptureEngine::captureUiShouldHide, &app,
-                   [mainWindow, &desktopFeedback]() {
+                   [mainWindow, &desktopFeedback, &captureExitCode,
+                    &jsonEmittedForCapture, &colorPickedSuccessfully,
+                    &progressDelayTimer, &isLongDelayedCapture]() {
+                     captureExitCode = StructuredExitCode::Success;
+                     jsonEmittedForCapture = false;
+                     colorPickedSuccessfully = false;
+                     progressDelayTimer.stop();
+                     isLongDelayedCapture = false;
                      if (mainWindow) {
                        mainWindow->hide();
                      }
@@ -370,15 +482,31 @@ int main(int argc, char *argv[]) {
                      desktopFeedback.closeLastNotification();
                    });
 
-  // Output handling for stdout and JSON
-  const bool wantsStdout = parser.isSet(stdoutOption);
-  const bool wantsJson = parser.isSet(jsonOption);
+  QObject::connect(&desktopFeedback, &DesktopFeedback::copyImageRequested,
+                   &captureEngine, &CaptureEngine::copyImageToClipboard);
+  QObject::connect(&desktopFeedback, &DesktopFeedback::openFileRequested, &app,
+                   [](const QString &filePath) {
+                     if (!filePath.isEmpty()) {
+                       QDesktopServices::openUrl(QUrl::fromLocalFile(filePath));
+                     }
+                   });
+  QObject::connect(&desktopFeedback, &DesktopFeedback::openFolderRequested,
+                   &app, [](const QString &filePath) {
+                     if (!filePath.isEmpty()) {
+                       const QFileInfo fi(filePath);
+                       QDesktopServices::openUrl(
+                           QUrl::fromLocalFile(fi.absolutePath()));
+                     }
+                   });
 
   QObject::connect(&captureEngine, &CaptureEngine::captureSuccess, &app,
-                   [wantsStdout, wantsJson, &captureEngine](
-                       const QString &path, const QString &fileName, bool saved,
-                       bool copied) {
-                     if (wantsJson) {
+                   [wantsStdout, wantsJson, &captureEngine, &captureExitCode,
+                    &jsonEmittedForCapture](const QString &path,
+                                            const QString &fileName, bool saved,
+                                            bool copied) {
+                     captureExitCode = StructuredExitCode::Success;
+                     if (wantsJson && !jsonEmittedForCapture) {
+                       jsonEmittedForCapture = true;
                        const QImage img = captureEngine.lastCapturedImage();
                        QJsonObject jsonObj;
                        jsonObj["success"] = true;
@@ -406,51 +534,113 @@ int main(int argc, char *argv[]) {
                      }
                    });
 
-  QObject::connect(&captureEngine, &CaptureEngine::captureErrorCode, &app,
-                   [wantsJson](const QString &msg, CaptureErrorCode code) {
-                     if (wantsJson) {
+  QObject::connect(&captureEngine, &CaptureEngine::colorCopied, &app,
+                   [wantsStdout, wantsJson, &captureEngine, &captureExitCode,
+                    &jsonEmittedForCapture, &colorPickerOnly,
+                    &colorPickedSuccessfully](const QString &colorString) {
+                     if (!colorPickerOnly) {
+                       return;
+                     }
+                     colorPickedSuccessfully = true;
+                     captureExitCode = StructuredExitCode::Success;
+                     if (wantsJson && !jsonEmittedForCapture) {
+                       jsonEmittedForCapture = true;
                        QJsonObject jsonObj;
-                       jsonObj["success"] = false;
-                       jsonObj["errorCode"] = static_cast<int>(code);
-                       jsonObj["errorMessage"] = msg;
+                       jsonObj["success"] = true;
+                       jsonObj["color"] = colorString;
+                       jsonObj["copiedToClipboard"] = true;
+                       jsonObj["timestamp"] =
+                           QDateTime::currentDateTime().toString(Qt::ISODate);
                        std::cout << QJsonDocument(jsonObj)
                                         .toJson(QJsonDocument::Compact)
                                         .toStdString()
                                  << "\n";
                      }
+                     if (wantsStdout) {
+                       std::cout << colorString.toStdString() << "\n";
+                       std::cout.flush();
+                     }
+                     colorPickerOnly = false;
+                     captureEngine.cancelCapture();
                    });
 
-  QObject::connect(&captureEngine, &CaptureEngine::captureUiMayRestore, &app,
-                   [mainWindow, captureOnlyLaunch]() {
-                     if (captureOnlyLaunch) {
-                       QTimer::singleShot(0, QCoreApplication::instance(),
-                                          &QCoreApplication::quit);
-                       return;
-                     }
-                     if (mainWindow && !captureOnlyLaunch) {
-                       mainWindow->show();
-                       mainWindow->raise();
-                       mainWindow->requestActivate();
+  QObject::connect(&captureEngine, &CaptureEngine::captureCancelled, &app,
+                   [&captureExitCode, &colorPickedSuccessfully,
+                    &progressDelayTimer, &isLongDelayedCapture]() {
+                     progressDelayTimer.stop();
+                     isLongDelayedCapture = false;
+                     if (!colorPickedSuccessfully) {
+                       captureExitCode = StructuredExitCode::CaptureCancelled;
                      }
                    });
+
+  QObject::connect(
+      &captureEngine, &CaptureEngine::captureErrorCode, &app,
+      [wantsJson, &captureExitCode, &jsonEmittedForCapture, &progressDelayTimer,
+       &isLongDelayedCapture](const QString &msg, CaptureErrorCode code) {
+        progressDelayTimer.stop();
+        isLongDelayedCapture = false;
+        if (code == CaptureErrorCode::Cancelled) {
+          captureExitCode = StructuredExitCode::CaptureCancelled;
+        } else if (code == CaptureErrorCode::DiskFull ||
+                   code == CaptureErrorCode::PermissionDenied) {
+          captureExitCode = StructuredExitCode::IoError;
+        } else {
+          captureExitCode = StructuredExitCode::CaptureFailed;
+        }
+        if (wantsJson && !jsonEmittedForCapture) {
+          jsonEmittedForCapture = true;
+          QJsonObject jsonObj;
+          jsonObj["success"] = false;
+          jsonObj["errorCode"] = static_cast<int>(code);
+          jsonObj["errorMessage"] = msg;
+          std::cout << QJsonDocument(jsonObj)
+                           .toJson(QJsonDocument::Compact)
+                           .toStdString()
+                    << "\n";
+        }
+      });
+
+  QObject::connect(
+      &captureEngine, &CaptureEngine::captureUiMayRestore, &app,
+      [mainWindow, captureOnlyLaunch, &app, &captureExitCode, &colorPickerOnly,
+       &colorPickedSuccessfully, &progressDelayTimer, &isLongDelayedCapture]() {
+        progressDelayTimer.stop();
+        isLongDelayedCapture = false;
+        colorPickerOnly = false;
+        colorPickedSuccessfully = false;
+        if (captureOnlyLaunch) {
+          const int exitCode = static_cast<int>(captureExitCode);
+          QTimer::singleShot(0, &app,
+                             [&app, exitCode]() { app.exit(exitCode); });
+          return;
+        }
+        if (mainWindow && !captureOnlyLaunch) {
+          mainWindow->show();
+          mainWindow->raise();
+          mainWindow->requestActivate();
+        }
+      });
 
   // Sniper Overlay Window Component
   QQmlComponent sniperComponent(&engine, "ro_screenshot", "SniperOverlay");
-  QObject *sniperWindowObject = nullptr;
+  QPointer<QObject> sniperWindowObject;
 
   QObject::connect(
       &captureEngine, &CaptureEngine::openSniperOverlay, &app,
-      [&sniperComponent, &sniperWindowObject](const QString & /*framePath*/,
-                                              int frameWidth, int frameHeight) {
+      [&sniperComponent, &sniperWindowObject, &colorPickerOnly](
+          const QString & /*framePath*/, int frameWidth, int frameHeight) {
         if (!sniperWindowObject) {
           sniperWindowObject = sniperComponent.create();
         }
         if (sniperWindowObject) {
           QMetaObject::invokeMethod(sniperWindowObject, "prepareForNewFrame");
-          QQuickWindow *win = qobject_cast<QQuickWindow *>(sniperWindowObject);
+          QQuickWindow *win =
+              qobject_cast<QQuickWindow *>(sniperWindowObject.data());
           if (win) {
             win->setProperty("sourceFrameWidth", frameWidth);
             win->setProperty("sourceFrameHeight", frameHeight);
+            win->setProperty("colorPickerOnly", colorPickerOnly);
             win->showFullScreen();
             win->raise();
             win->requestActivate();
@@ -458,16 +648,18 @@ int main(int argc, char *argv[]) {
         }
       });
 
-  QObject::connect(&captureEngine, &CaptureEngine::closeSniperOverlay, &app,
-                   [&sniperWindowObject]() {
-                     if (sniperWindowObject) {
-                       QQuickWindow *win =
-                           qobject_cast<QQuickWindow *>(sniperWindowObject);
-                       if (win) {
-                         win->hide();
-                       }
-                     }
-                   });
+  QObject::connect(
+      &captureEngine, &CaptureEngine::closeSniperOverlay, &app,
+      [&sniperWindowObject]() {
+        if (sniperWindowObject) {
+          sniperWindowObject->setProperty("colorPickerOnly", false);
+          QQuickWindow *win =
+              qobject_cast<QQuickWindow *>(sniperWindowObject.data());
+          if (win) {
+            win->hide();
+          }
+        }
+      });
 
   // One notification per capture: the desktop (Plasma) notification, which
   // already shows a preview of the file. It is sent only after the image has
@@ -486,7 +678,7 @@ int main(int argc, char *argv[]) {
 
   // Floating Recording HUD Component
   QQmlComponent hudComponent(&engine, "ro_screenshot", "FloatingRecordingHUD");
-  QObject *hudWindowObject = nullptr;
+  QPointer<QObject> hudWindowObject;
 
   QObject::connect(
       &screenRecorderEngine, &ScreenRecorderEngine::stateChanged, &app,
@@ -496,18 +688,68 @@ int main(int argc, char *argv[]) {
             hudWindowObject = hudComponent.create();
           }
           if (hudWindowObject) {
-            QQuickWindow *win = qobject_cast<QQuickWindow *>(hudWindowObject);
+            QQuickWindow *win =
+                qobject_cast<QQuickWindow *>(hudWindowObject.data());
             if (win)
               win->show();
           }
         } else {
           if (hudWindowObject) {
-            QQuickWindow *win = qobject_cast<QQuickWindow *>(hudWindowObject);
+            QQuickWindow *win =
+                qobject_cast<QQuickWindow *>(hudWindowObject.data());
             if (win)
               win->hide();
           }
         }
       });
+
+  QObject::connect(
+      &screenRecorderEngine, &ScreenRecorderEngine::recordingFinished, &app,
+      [mainWindow, captureOnlyLaunch, &app](const QString & /*outputPath*/,
+                                            bool /*isGif*/) {
+        if (captureOnlyLaunch) {
+          QTimer::singleShot(0, &app, [&app]() {
+            app.exit(static_cast<int>(StructuredExitCode::Success));
+          });
+          return;
+        }
+        if (mainWindow) {
+          mainWindow->show();
+          mainWindow->raise();
+          mainWindow->requestActivate();
+        }
+      });
+
+  QObject::connect(
+      &screenRecorderEngine, &ScreenRecorderEngine::recordingFailed, &app,
+      [mainWindow, captureOnlyLaunch, &app, &settingsManager,
+       &desktopFeedback](const QString &errorMessage) {
+        if (settingsManager.showNotification()) {
+          desktopFeedback.showError(errorMessage);
+        }
+        qWarning().noquote() << "[recorder]" << errorMessage;
+        if (captureOnlyLaunch) {
+          QTimer::singleShot(0, &app, [&app]() {
+            app.exit(static_cast<int>(StructuredExitCode::CaptureFailed));
+          });
+          return;
+        }
+        if (mainWindow) {
+          mainWindow->show();
+          mainWindow->raise();
+          mainWindow->requestActivate();
+        }
+      });
+
+  QObject::connect(&app, &QCoreApplication::aboutToQuit, &app,
+                   [&sniperWindowObject, &hudWindowObject]() {
+                     if (sniperWindowObject) {
+                       delete sniperWindowObject;
+                     }
+                     if (hudWindowObject) {
+                       delete hudWindowObject;
+                     }
+                   });
 
   QObject::connect(
       &captureEngine, &CaptureEngine::captureError, &app,
@@ -543,10 +785,51 @@ int main(int argc, char *argv[]) {
                      }
                    });
 
+  const auto toggleRecording = [&screenRecorderEngine, &settingsManager]() {
+    if (screenRecorderEngine.isRecording()) {
+      screenRecorderEngine.stopRecording();
+    } else {
+      ScreenRecorderEngine::RecordingOptions opt;
+      opt.recordMic = screenRecorderEngine.micEnabled();
+      opt.recordSystemAudio = screenRecorderEngine.systemAudioEnabled();
+      opt.outputPath = settingsManager.saveDirectory() +
+                       QStringLiteral("/recording_%1.mp4")
+                           .arg(QDateTime::currentDateTime().toString(
+                               QStringLiteral("yyyyMMdd_HHmmss")));
+      screenRecorderEngine.startRecording(opt);
+    }
+  };
+
+  QObject::connect(&dbusService, &DBusService::toggleRecordingRequested, &app,
+                   toggleRecording);
+
+  QObject::connect(&dbusService, &DBusService::startColorPickerRequested, &app,
+                   [&captureEngine, &colorPickerOnly]() {
+                     if (captureEngine.isCapturing()) {
+                       captureEngine.cancelCapture();
+                     }
+                     colorPickerOnly = true;
+                     captureEngine.requestRegionCapture(0);
+                   });
+
   QObject::connect(&dbusService, &DBusService::quitRequested, &app,
                    &QGuiApplication::quit);
 
   // Connect System Tray signals
+  QObject::connect(&systemTrayManager,
+                   &SystemTrayManager::toggleMainWindowRequested, &app,
+                   [mainWindow]() {
+                     if (!mainWindow) {
+                       return;
+                     }
+                     if (mainWindow->isVisible()) {
+                       mainWindow->hide();
+                     } else {
+                       mainWindow->show();
+                       mainWindow->raise();
+                       mainWindow->requestActivate();
+                     }
+                   });
   QObject::connect(
       &systemTrayManager, &SystemTrayManager::captureRegionRequested,
       &captureEngine,
@@ -564,6 +847,7 @@ int main(int argc, char *argv[]) {
                      if (mainWindow) {
                        mainWindow->show();
                        mainWindow->raise();
+                       mainWindow->requestActivate();
                      }
                      if (rootObject) {
                        rootObject->setProperty("currentTab", 1);
@@ -575,6 +859,7 @@ int main(int argc, char *argv[]) {
                      if (mainWindow) {
                        mainWindow->show();
                        mainWindow->raise();
+                       mainWindow->requestActivate();
                      }
                      if (rootObject) {
                        rootObject->setProperty("currentTab", 2);
@@ -591,14 +876,6 @@ int main(int argc, char *argv[]) {
     QTimer::singleShot(100, [&captureEngine, delaySec, captureAction]() {
       captureEngine.requestLastRegionCaptureWithAction(delaySec, captureAction);
     });
-  } else if (parser.isSet(regionOption) || parser.isSet(delayOption) ||
-             parser.isSet(colorPickerOption)) {
-    if (mainWindow) {
-      mainWindow->hide();
-    }
-    QTimer::singleShot(100, [&captureEngine, delaySec, captureAction]() {
-      captureEngine.requestRegionCaptureWithAction(delaySec, captureAction);
-    });
   } else if (parser.isSet(fullscreenOption)) {
     if (mainWindow) {
       mainWindow->hide();
@@ -613,6 +890,23 @@ int main(int argc, char *argv[]) {
     QTimer::singleShot(100, [&captureEngine, delaySec, captureAction]() {
       captureEngine.requestWindowCaptureWithAction(delaySec, captureAction);
     });
+  } else if (parser.isSet(colorPickerOption)) {
+    colorPickerOnly = true;
+    if (mainWindow) {
+      mainWindow->hide();
+    }
+    QTimer::singleShot(100, [&captureEngine, delaySec]() {
+      captureEngine.requestRegionCapture(delaySec);
+    });
+  } else if (parser.isSet(regionOption) || parser.isSet(delayOption)) {
+    if (mainWindow) {
+      mainWindow->hide();
+    }
+    QTimer::singleShot(100, [&captureEngine, delaySec, captureAction]() {
+      captureEngine.requestRegionCaptureWithAction(delaySec, captureAction);
+    });
+  } else if (parser.isSet(recordOption)) {
+    QTimer::singleShot(100, &screenRecorderEngine, toggleRecording);
   } else if (parser.isSet(libraryOption)) {
     if (rootObject) {
       rootObject->setProperty("currentTab", 1);
