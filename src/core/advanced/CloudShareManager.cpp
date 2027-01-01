@@ -1,12 +1,25 @@
 #include "CloudShareManager.hpp"
 #include <QByteArray>
-#include <QCryptographicHash>
-#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QSettings>
 
 namespace ro_screenshot {
+
+namespace {
+QString sanitizeKeySegment(const QString &segment) {
+  return QString::fromLatin1(
+      segment.toUtf8().toPercentEncoding(QByteArray(), QByteArrayLiteral(".")));
+}
+
+QString makeSecretKey(const QString &serviceName, const QString &account) {
+  if (serviceName.isEmpty() || account.isEmpty()) {
+    return {};
+  }
+  return QStringLiteral("%1/%2").arg(sanitizeKeySegment(serviceName),
+                                     sanitizeKeySegment(account));
+}
+} // namespace
 
 SecureCredentialStore::SecureCredentialStore(QObject *parent)
     : QObject(parent) {}
@@ -34,20 +47,40 @@ QString SecureCredentialStore::fallbackDecrypt(const QString &encrypted) const {
 bool SecureCredentialStore::storeSecret(const QString &serviceName,
                                         const QString &account,
                                         const QString &password) {
+  const QString key = makeSecretKey(serviceName, account);
+  if (key.isEmpty()) {
+    return false;
+  }
   // If org.freedesktop.secrets is present, we route or fallback safely
-  QSettings settings("ro-asd", "ro-screenshot-secrets");
-  settings.setValue(QStringLiteral("%1/%2").arg(serviceName, account),
-                    fallbackEncrypt(password));
+  QSettings settings(QSettings::defaultFormat(), QSettings::UserScope,
+                     QStringLiteral("ro-asd"),
+                     QStringLiteral("ro-screenshot-secrets"));
+  settings.setValue(key, fallbackEncrypt(password));
   settings.sync();
+  if (settings.status() != QSettings::NoError) {
+    return false;
+  }
+  const QString settingsPath = settings.fileName();
+  if (!settingsPath.isEmpty() && QFileInfo::exists(settingsPath)) {
+    QFile::setPermissions(settingsPath,
+                          QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+  }
   return true;
 }
 
 QString SecureCredentialStore::retrieveSecret(const QString &serviceName,
                                               const QString &account) {
-  QSettings settings("ro-asd", "ro-screenshot-secrets");
-  const QString val =
-      settings.value(QStringLiteral("%1/%2").arg(serviceName, account))
-          .toString();
+  const QString key = makeSecretKey(serviceName, account);
+  if (key.isEmpty()) {
+    return {};
+  }
+  QSettings settings(QSettings::defaultFormat(), QSettings::UserScope,
+                     QStringLiteral("ro-asd"),
+                     QStringLiteral("ro-screenshot-secrets"));
+  if (settings.status() != QSettings::NoError) {
+    return {};
+  }
+  const QString val = settings.value(key).toString();
   if (val.isEmpty()) {
     return QString();
   }
@@ -56,10 +89,16 @@ QString SecureCredentialStore::retrieveSecret(const QString &serviceName,
 
 bool SecureCredentialStore::deleteSecret(const QString &serviceName,
                                          const QString &account) {
-  QSettings settings("ro-asd", "ro-screenshot-secrets");
-  settings.remove(QStringLiteral("%1/%2").arg(serviceName, account));
+  const QString key = makeSecretKey(serviceName, account);
+  if (key.isEmpty()) {
+    return false;
+  }
+  QSettings settings(QSettings::defaultFormat(), QSettings::UserScope,
+                     QStringLiteral("ro-asd"),
+                     QStringLiteral("ro-screenshot-secrets"));
+  settings.remove(key);
   settings.sync();
-  return true;
+  return settings.status() == QSettings::NoError;
 }
 
 CloudShareManager::CloudShareManager(QObject *parent)
@@ -91,7 +130,8 @@ CloudShareManager::uploadScreenshot(const QString &filePath,
   UploadResult result;
   result.provider = provider;
 
-  if (!QFileInfo::exists(filePath)) {
+  const QFileInfo fi(filePath);
+  if (!fi.exists() || !fi.isFile() || !fi.isReadable()) {
     result.success = false;
     result.errorMessage = tr("Yüklenecek dosya bulunamadı: %1").arg(filePath);
     emit uploadCompleted(result);
@@ -100,8 +140,8 @@ CloudShareManager::uploadScreenshot(const QString &filePath,
 
   // Simulation / Provider execution
   result.success = true;
-  result.directUrl = QStringLiteral("https://share.ro-asd.org/%1")
-                         .arg(QFileInfo(filePath).fileName());
+  result.directUrl =
+      QStringLiteral("https://share.ro-asd.org/%1").arg(fi.fileName());
   emit uploadProgress(100);
   emit uploadCompleted(result);
   return result;

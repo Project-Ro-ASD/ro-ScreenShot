@@ -3,10 +3,10 @@
 #include "core/Types.hpp"
 #include <QDBusConnection>
 #include <QDBusInterface>
-#include <QDBusReply>
 #include <QObject>
 #include <QString>
 #include <QVariantMap>
+#include <QVector>
 
 namespace ro_screenshot {
 
@@ -15,7 +15,7 @@ struct UploadResult {
   QString directUrl;
   QString deleteUrl;
   QString errorMessage;
-  CloudProviderType provider;
+  CloudProviderType provider{CloudProviderType::CustomHttp};
 };
 
 class ICloudUploader : public QObject {

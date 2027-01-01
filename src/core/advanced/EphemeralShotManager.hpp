@@ -21,7 +21,8 @@ class EphemeralShotManager : public QObject {
       int activeEphemeralCount READ activeEphemeralCount NOTIFY recordsChanged)
 
 public:
-  explicit EphemeralShotManager(QObject *parent = nullptr);
+  explicit EphemeralShotManager(QObject *parent = nullptr,
+                                const QString &storagePath = QString());
   ~EphemeralShotManager() override = default;
 
   int activeEphemeralCount() const;
@@ -41,6 +42,12 @@ private slots:
   void handlePurgeTick();
 
 private:
+  static QString canonicalKey(const QString &filePath);
+  QString storageFilePath() const;
+  void loadRecords();
+  void saveRecords() const;
+
+  QString m_customStoragePath;
   QMap<QString, EphemeralRecord> m_records;
   QTimer *m_purgeTimer{nullptr};
 };

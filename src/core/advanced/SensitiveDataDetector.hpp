@@ -1,6 +1,5 @@
 #pragma once
 
-#include <QList>
 #include <QRect>
 #include <QRegularExpression>
 #include <QString>
@@ -17,7 +16,7 @@ enum class SensitiveDataType {
 };
 
 struct SensitiveDataMatch {
-  SensitiveDataType type;
+  SensitiveDataType type{SensitiveDataType::ApiKeyOrToken};
   QString matchedText;
   int startIndex{0};
   int length{0};
@@ -143,7 +142,7 @@ public:
 
     // 2. Email
     static const QRegularExpression emailRegex(QStringLiteral(
-        R"(\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,7}\b)"));
+        R"(\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,63}\b)"));
     auto emailIt = emailRegex.globalMatch(text);
     while (emailIt.hasNext()) {
       auto m = emailIt.next();
@@ -159,7 +158,7 @@ public:
 
     // 3. Phone Numbers
     static const QRegularExpression phoneRegex(QStringLiteral(
-        R"(\b(?:\+?90|0)?\s*[1-9]\d{2}[\s.-]*\d{3}[\s.-]*\d{2}[\s.-]*\d{2}\b)"));
+        R"((?<!\w)(?:\+?90|0)?\s*[1-9]\d{2}[\s.-]*\d{3}[\s.-]*\d{2}[\s.-]*\d{2}\b)"));
     auto phoneIt = phoneRegex.globalMatch(text);
     while (phoneIt.hasNext()) {
       auto m = phoneIt.next();
@@ -173,9 +172,9 @@ public:
       matches.append(match);
     }
 
-    // 4. Credit Cards
+    // 4. Credit Cards (13-19 digits, verified with Luhn)
     static const QRegularExpression ccRegex(
-        QStringLiteral(R"(\b(?:\d{4}[-\s]?){3}\d{4}\b)"));
+        QStringLiteral(R"(\b(?:\d[-\s]?){12,18}\d\b)"));
     auto ccIt = ccRegex.globalMatch(text);
     while (ccIt.hasNext()) {
       auto m = ccIt.next();
@@ -191,9 +190,10 @@ public:
       }
     }
 
-    // 5. API Keys / Tokens (GitHub, OpenAI, Google, AWS, Slack)
+    // 5. API Keys / Tokens (GitHub, Google, OpenAI, Anthropic, Stripe, Slack,
+    // AWS)
     static const QRegularExpression tokenRegex(QStringLiteral(
-        R"(\b(?:ghp_[a-zA-Z0-9]{36}|AIza[0-9A-Za-z-_]{35}|sk-[a-zA-Z0-9]{20,48}|xox[baprs]-[0-9a-zA-Z]{10,48}|AKIA[0-9A-Z]{16})\b)"));
+        R"(\b(?:ghp_[a-zA-Z0-9]{36}|github_pat_[a-zA-Z0-9_]{22,255}|AIza[0-9A-Za-z_-]{35}|sk-proj-[a-zA-Z0-9_-]{20,200}|sk-ant-[a-zA-Z0-9_-]{20,200}|sk_live_[a-zA-Z0-9]{20,200}|sk-[a-zA-Z0-9]{20,64}|xox[baprs]-[0-9a-zA-Z-]{10,64}|(?:AKIA|ASIA)[0-9A-Z]{16})\b)"));
     auto tokenIt = tokenRegex.globalMatch(text);
     while (tokenIt.hasNext()) {
       auto m = tokenIt.next();
