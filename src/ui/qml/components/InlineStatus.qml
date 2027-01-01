@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Effects
 
 Item {
     id: root
@@ -34,8 +33,8 @@ Item {
         spacing: 8
 
         Rectangle {
-            width: 16
-            height: 16
+            Layout.preferredWidth: 16
+            Layout.preferredHeight: 16
             radius: RoTokens.radiusSm
             color: root.statusColor
             Layout.alignment: Qt.AlignVCenter

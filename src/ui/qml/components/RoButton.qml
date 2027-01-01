@@ -27,7 +27,7 @@ Button {
         if (variant === "primary")
             return hovered ? colors.accentHover : colors.accent;
         if (variant === "danger")
-            return hovered ? RoPalette.danger : colors.danger;
+            return hovered ? (RoPalette.darkMode ? Qt.lighter(colors.danger, 1.10) : Qt.darker(colors.danger, 1.12)) : colors.danger;
         if (variant === "ghost" || variant === "dangerGhost")
             return hovered ? colors.cardHover : "transparent";
         return hovered ? colors.cardHover : colors.card;
@@ -65,7 +65,27 @@ Button {
     background: Rectangle {
         radius: control.radiusValue
         color: control._bg
-        border.width: control.activeFocus ? 2 : ((control.variant === "secondary" || control.variant === "ghost" || control.variant === "dangerGhost") ? 1 : 0)
-        border.color: control.activeFocus && control.colors ? control.colors.accent : control._bd
+        border.width: control.activeFocus
+                      ? RoTokens.focusRingWidth
+                      : ((control.variant === "secondary" || control.variant === "ghost" || control.variant === "dangerGhost") ? 1 : 0)
+        border.color: {
+            if (!control.activeFocus)
+                return control._bd;
+            if (control.variant === "primary")
+                return RoPalette.selectionText;
+            if (control.variant === "danger")
+                return RoPalette.dangerText;
+            return control.colors ? control.colors.accent : RoPalette.accent;
+        }
+
+        Rectangle {
+            visible: control.activeFocus && (control.variant === "primary" || control.variant === "danger")
+            anchors.fill: parent
+            anchors.margins: -3
+            radius: control.radiusValue + 3
+            color: "transparent"
+            border.width: RoTokens.focusRingWidth
+            border.color: control.colors ? control.colors.text : RoPalette.text
+        }
     }
 }

@@ -6,20 +6,16 @@ import QtQuick.Window
 
 Window {
     id: hudWindow
-    title: "ro-ScreenShot Recording HUD"
+    title: qsTr("ro-ScreenShot Recording HUD")
     flags: Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint | Qt.Tool
     color: "transparent"
     visible: screenRecorderEngine ? screenRecorderEngine.isRecording : false
-    width: 344
+    width: 348
     height: 62
-    property real dragStartX: 0
-    property real dragStartY: 0
-    property real windowStartX: 0
-    property real windowStartY: 0
 
-    // Default position at bottom center
-    x: (Screen.width - width) / 2
-    y: Screen.height - height - 48
+    // Default position at bottom center of available desktop work area
+    x: Screen.virtualX + Math.round((Screen.desktopAvailableWidth - width) / 2)
+    y: Screen.virtualY + Screen.desktopAvailableHeight - height - 48
 
     Rectangle {
         id: hudCard
@@ -34,18 +30,7 @@ Window {
             id: dragArea
             anchors.fill: parent
             cursorShape: Qt.SizeAllCursor
-            onPressed: function (mouse) {
-                hudWindow.dragStartX = mouse.x;
-                hudWindow.dragStartY = mouse.y;
-                hudWindow.windowStartX = hudWindow.x;
-                hudWindow.windowStartY = hudWindow.y;
-            }
-            onPositionChanged: function (mouse) {
-                if (pressed) {
-                    hudWindow.x = hudWindow.windowStartX + mouse.x - hudWindow.dragStartX;
-                    hudWindow.y = hudWindow.windowStartY + mouse.y - hudWindow.dragStartY;
-                }
-            }
+            onPressed: hudWindow.startSystemMove()
         }
 
         RowLayout {
@@ -56,13 +41,16 @@ Window {
 
             // Recording Pulsing Dot
             Rectangle {
+                id: recordingDot
                 Layout.preferredWidth: 12
                 Layout.preferredHeight: 12
-                radius: RoTokens.radiusXs
+                radius: 6
                 color: RoPalette.danger
+                readonly property bool isPulsing: RoMotionScale.factor > 0 && screenRecorderEngine !== null && screenRecorderEngine.isRecording && !screenRecorderEngine.isPaused
+                onIsPulsingChanged: if (!isPulsing) opacity = 1.0
                 SequentialAnimation on opacity {
                     loops: Animation.Infinite
-                    running: RoMotionScale.factor > 0 && screenRecorderEngine ? screenRecorderEngine.isRecording && !screenRecorderEngine.isPaused : false
+                    running: recordingDot.isPulsing
                     NumberAnimation {
                         from: 1.0
                         to: 0.3
@@ -84,7 +72,7 @@ Window {
                 color: RoPalette.text
                 font.pixelSize: 15
                 font.bold: true
-                font.family: "Monospace"
+                font.family: "monospace"
                 Layout.alignment: Qt.AlignVCenter
             }
 
@@ -99,7 +87,7 @@ Window {
                 Rectangle {
                     height: parent.height
                     radius: 4
-                    width: parent.width * (screenRecorderEngine ? screenRecorderEngine.audioLevel : 0.0)
+                    width: parent.width * Math.max(0.0, Math.min(1.0, screenRecorderEngine ? screenRecorderEngine.audioLevel : 0.0))
                     color: width > 26 ? RoPalette.danger : (width > 16 ? RoPalette.warning : RoPalette.success)
                     Behavior on width {
                         NumberAnimation {
@@ -113,20 +101,74 @@ Window {
                 Layout.fillWidth: true
             }
 
-            // Mic Toggle
+            // Mic Toggle (monochrome vector glyph matching theme color)
             Button {
+                id: micBtn
+                readonly property bool micOn: Boolean(screenRecorderEngine && screenRecorderEngine.micEnabled)
+                readonly property color glyphColor: micOn ? RoPalette.selectionText : RoPalette.text
                 flat: true
+                hoverEnabled: true
+                focusPolicy: Qt.StrongFocus
                 Layout.preferredWidth: 32
                 Layout.preferredHeight: 32
+                Accessible.name: micOn ? qsTr("Mute microphone") : qsTr("Unmute microphone")
+                ToolTip.visible: hovered
+                ToolTip.text: Accessible.name
+                ToolTip.delay: 350
                 background: Rectangle {
                     radius: 16
-                    color: (screenRecorderEngine && screenRecorderEngine.micEnabled) ? RoPalette.accent : RoPalette.cardHover
+                    color: micBtn.micOn
+                           ? (micBtn.hovered ? RoPalette.accentHover : RoPalette.accent)
+                           : (micBtn.hovered ? RoPalette.cardStrong : RoPalette.cardHover)
+                    border.color: micBtn.activeFocus ? (micBtn.micOn ? RoPalette.text : RoPalette.accent) : "transparent"
+                    border.width: micBtn.activeFocus ? RoTokens.focusRingWidth : 0
                 }
-                contentItem: Text {
-                    text: (screenRecorderEngine && screenRecorderEngine.micEnabled) ? "🎙" : "🔇"
-                    font.pixelSize: 14
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
+                contentItem: Item {
+                    Canvas {
+                        id: micCanvas
+                        anchors.centerIn: parent
+                        width: 16
+                        height: 16
+                        property color strokeColor: micBtn.glyphColor
+                        property bool muted: !micBtn.micOn
+                        onStrokeColorChanged: requestPaint()
+                        onMutedChanged: requestPaint()
+                        onPaint: {
+                            var ctx = getContext("2d");
+                            ctx.clearRect(0, 0, width, height);
+                            ctx.strokeStyle = strokeColor;
+                            ctx.fillStyle = strokeColor;
+                            ctx.lineWidth = 1.6;
+                            ctx.lineCap = "round";
+                            ctx.lineJoin = "round";
+
+                            // Capsule
+                            ctx.beginPath();
+                            ctx.roundedRect(5.5, 2, 5, 7.5, 2.5, 2.5);
+                            ctx.fill();
+
+                            // Cradle arc
+                            ctx.beginPath();
+                            ctx.arc(8, 7.5, 4.5, 0.15 * Math.PI, 0.85 * Math.PI, false);
+                            ctx.stroke();
+
+                            // Stem and base
+                            ctx.beginPath();
+                            ctx.moveTo(8, 12);
+                            ctx.lineTo(8, 14.5);
+                            ctx.moveTo(5.5, 14.5);
+                            ctx.lineTo(10.5, 14.5);
+                            ctx.stroke();
+
+                            // Mute slash
+                            if (muted) {
+                                ctx.beginPath();
+                                ctx.moveTo(2.5, 2.5);
+                                ctx.lineTo(13.5, 13.5);
+                                ctx.stroke();
+                            }
+                        }
+                    }
                 }
                 onClicked: {
                     if (screenRecorderEngine) {
@@ -135,21 +177,54 @@ Window {
                 }
             }
 
-            // Pause / Resume Button
+            // Pause / Resume Button (monochrome vector glyph matching theme color)
             Button {
+                id: pauseBtn
+                readonly property bool paused: Boolean(screenRecorderEngine && screenRecorderEngine.isPaused)
                 flat: true
+                hoverEnabled: true
+                focusPolicy: Qt.StrongFocus
                 Layout.preferredWidth: 32
                 Layout.preferredHeight: 32
+                Accessible.name: paused ? qsTr("Resume recording") : qsTr("Pause recording")
+                ToolTip.visible: hovered
+                ToolTip.text: Accessible.name
+                ToolTip.delay: 350
                 background: Rectangle {
                     radius: 16
-                    color: RoPalette.cardHover
+                    color: pauseBtn.hovered ? RoPalette.cardStrong : RoPalette.cardHover
+                    border.color: pauseBtn.activeFocus ? RoPalette.accent : "transparent"
+                    border.width: pauseBtn.activeFocus ? RoTokens.focusRingWidth : 0
                 }
-                contentItem: Text {
-                    text: (screenRecorderEngine && screenRecorderEngine.isPaused) ? "▶" : "⏸"
-                    color: "white"
-                    font.pixelSize: 14
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
+                contentItem: Item {
+                    // Pause bars
+                    Row {
+                        visible: !pauseBtn.paused
+                        anchors.centerIn: parent
+                        spacing: 3
+                        Rectangle { width: 3; height: 11; radius: 1; color: RoPalette.text }
+                        Rectangle { width: 3; height: 11; radius: 1; color: RoPalette.text }
+                    }
+                    // Resume play triangle
+                    Canvas {
+                        visible: pauseBtn.paused
+                        anchors.centerIn: parent
+                        width: 12
+                        height: 12
+                        property color fillCol: RoPalette.text
+                        onFillColChanged: requestPaint()
+                        onPaint: {
+                            var ctx = getContext("2d");
+                            ctx.clearRect(0, 0, width, height);
+                            ctx.fillStyle = fillCol;
+                            ctx.beginPath();
+                            ctx.moveTo(2.5, 1.5);
+                            ctx.lineTo(10.5, 6);
+                            ctx.lineTo(2.5, 10.5);
+                            ctx.closePath();
+                            ctx.fill();
+                        }
+                    }
                 }
                 onClicked: {
                     if (screenRecorderEngine) {
@@ -162,21 +237,32 @@ Window {
                 }
             }
 
-            // Stop Recording Button
+            // Stop Recording Button (monochrome square glyph)
             Button {
+                id: stopBtn
                 flat: true
+                hoverEnabled: true
+                focusPolicy: Qt.StrongFocus
                 Layout.preferredWidth: 32
                 Layout.preferredHeight: 32
+                Accessible.name: qsTr("Stop recording")
+                ToolTip.visible: hovered
+                ToolTip.text: Accessible.name
+                ToolTip.delay: 350
                 background: Rectangle {
                     radius: 16
-                    color: RoPalette.danger
+                    color: stopBtn.hovered ? (RoPalette.darkMode ? Qt.lighter(RoPalette.danger, 1.1) : Qt.darker(RoPalette.danger, 1.12)) : RoPalette.danger
+                    border.color: stopBtn.activeFocus ? RoPalette.text : "transparent"
+                    border.width: stopBtn.activeFocus ? RoTokens.focusRingWidth : 0
                 }
-                contentItem: Text {
-                    text: "⏹"
-                    color: "white"
-                    font.pixelSize: 14
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
+                contentItem: Item {
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: 10
+                        height: 10
+                        radius: 2
+                        color: RoPalette.dangerText
+                    }
                 }
                 onClicked: {
                     if (screenRecorderEngine) {

@@ -67,7 +67,6 @@ Rectangle {
                 color: colors ? colors.text : RoPalette.text
 
                 font.pixelSize: 14
-                font.bold: true
                 font.weight: Font.DemiBold
             }
             Text {
@@ -80,11 +79,11 @@ Rectangle {
                 maximumLineCount: 2
                 elide: Text.ElideRight
             }
-            Item { height: 2 }
+            Item { Layout.preferredHeight: 2 }
             Rectangle {
                 visible: root.shortcut.length > 0
-                implicitWidth: chipText.implicitWidth + 14
-                height: 20
+                Layout.preferredWidth: chipText.implicitWidth + 14
+                Layout.preferredHeight: 20
                 radius: 5
                 color: colors ? colors.codeBg : RoPalette.cardHover
                 border.color: colors ? colors.border : RoPalette.border

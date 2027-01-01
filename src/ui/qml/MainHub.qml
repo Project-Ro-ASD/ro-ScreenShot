@@ -14,13 +14,16 @@ ApplicationWindow {
     title: qsTr("Screenshot")
 
     property int currentTab: 0
-    readonly property bool hasUiPreferences: UiPreferencesManager !== null
+    readonly property bool hasUiPreferences: typeof UiPreferencesManager !== "undefined" && UiPreferencesManager !== null
     readonly property bool darkMode: hasUiPreferences && UiPreferencesManager.themeMode === "dark"
+    readonly property bool sidebarCollapsed: hasUiPreferences && UiPreferencesManager.sidebarCollapsed
+    readonly property bool hasRecorder: typeof screenRecorderEngine !== "undefined" && screenRecorderEngine !== null
+    readonly property bool isRecordingNow: hasRecorder && screenRecorderEngine.isRecording
+    readonly property bool isCapturingNow: typeof captureEngine !== "undefined" && captureEngine !== null && captureEngine.isCapturing
     readonly property var uiColors: RoPalette
     readonly property var paletteColors: RoPalette
     property string statusMessage: ""
     property bool statusIsError: false
-
 
     color: paletteColors.canvas
     font.pixelSize: 13
@@ -71,6 +74,33 @@ ApplicationWindow {
         statusTimer.restart();
     }
 
+    function toggleScreenRecording() {
+        if (!root.hasRecorder) {
+            root.showStatus(qsTr("Screen recorder is unavailable."), true);
+            return;
+        }
+        if (screenRecorderEngine.isRecording) {
+            screenRecorderEngine.stopRecording();
+            return;
+        }
+        var dir = (typeof settingsManager !== "undefined" && settingsManager && settingsManager.saveDirectory)
+                  ? settingsManager.saveDirectory : "/tmp";
+        var stamp = Qt.formatDateTime(new Date(), "yyyyMMdd_HHmmss");
+        var outPath = dir + "/recording_" + stamp + ".mp4";
+        var started = screenRecorderEngine.startRecordingWithOptions({
+            outputPath: outPath,
+            framerate: 30,
+            recordMic: screenRecorderEngine.micEnabled,
+            recordSystemAudio: screenRecorderEngine.systemAudioEnabled,
+            cameraOverlay: false,
+            produceGif: false,
+            gifFramerate: 15
+        });
+        if (started) {
+            root.showStatus(qsTr("Screen recording started."), false);
+        }
+    }
+
     Connections {
         target: captureEngine
         function onCaptureSuccess(filePath, fileName, savedToDisk, copiedToClipboard) {
@@ -88,6 +118,15 @@ ApplicationWindow {
             root.showStatus(qsTr("Color %1 copied").arg(hexColor), false);
         }
     }
+    Connections {
+        target: root.hasRecorder ? screenRecorderEngine : null
+        function onRecordingFinished(outputPath, isGif) {
+            root.showStatus(qsTr("Recording saved: %1").arg(outputPath), false);
+        }
+        function onRecordingFailed(errorMessage) {
+            root.showStatus(errorMessage, true);
+        }
+    }
     Timer {
         id: statusTimer
         interval: 4200
@@ -102,7 +141,7 @@ ApplicationWindow {
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: 54
-            radius: 14
+            radius: RoTokens.radiusMd
             color: paletteColors.shell
             border.color: paletteColors.border
             border.width: 1
@@ -131,15 +170,51 @@ ApplicationWindow {
                     Layout.fillWidth: true
                 }
                 Rectangle {
-                    Layout.preferredWidth: 8
-                    Layout.preferredHeight: 8
-                    radius: 4
-                    color: paletteColors.success
-                }
-                Text {
-                    text: qsTr("Ready")
-                    color: paletteColors.textMuted
-                    font.pixelSize: 12
+                    id: statusPill
+                    Layout.preferredHeight: 28
+                    Layout.preferredWidth: statusPillRow.implicitWidth + 20
+                    radius: 14
+                    color: root.isRecordingNow
+                           ? RoPalette.alpha(paletteColors.danger, 0.14)
+                           : (root.isCapturingNow ? RoPalette.alpha(paletteColors.warning, 0.14) : paletteColors.card)
+                    border.color: root.isRecordingNow
+                                  ? paletteColors.danger
+                                  : (root.isCapturingNow ? paletteColors.warning : paletteColors.border)
+                    border.width: 1
+                    Accessible.role: Accessible.StatusBar
+                    Accessible.name: statusPillText.text
+
+                    RowLayout {
+                        id: statusPillRow
+                        anchors.centerIn: parent
+                        spacing: 7
+                        Rectangle {
+                            Layout.preferredWidth: 8
+                            Layout.preferredHeight: 8
+                            radius: 4
+                            color: root.isRecordingNow
+                                   ? paletteColors.danger
+                                   : (root.isCapturingNow ? paletteColors.warning : paletteColors.success)
+                        }
+                        Text {
+                            id: statusPillText
+                            text: {
+                                if (root.isRecordingNow) {
+                                    return screenRecorderEngine.isPaused
+                                           ? qsTr("Paused · %1").arg(screenRecorderEngine.formattedDuration)
+                                           : qsTr("Recording · %1").arg(screenRecorderEngine.formattedDuration);
+                                }
+                                if (root.isCapturingNow)
+                                    return qsTr("Capturing...");
+                                return qsTr("Ready");
+                            }
+                            color: root.isRecordingNow
+                                   ? (RoPalette.darkMode ? paletteColors.danger : Qt.darker(paletteColors.danger, 1.2))
+                                   : (root.isCapturingNow ? paletteColors.text : paletteColors.textMuted)
+                            font.pixelSize: 12
+                            font.weight: (root.isRecordingNow || root.isCapturingNow) ? Font.DemiBold : Font.Normal
+                        }
+                    }
                 }
             }
         }
@@ -149,44 +224,98 @@ ApplicationWindow {
             Layout.fillHeight: true
             spacing: 12
             Rectangle {
-                Layout.preferredWidth: 176
+                Layout.preferredWidth: root.sidebarCollapsed ? 64 : 176
                 Layout.fillHeight: true
                 radius: RoTokens.radiusLg
                 color: paletteColors.sidebar
                 border.color: paletteColors.border
                 border.width: 1
+                Behavior on Layout.preferredWidth {
+                    NumberAnimation {
+                        duration: RoTokens.motionFastMs * RoMotionScale.factor
+                        easing.type: Easing.OutCubic
+                    }
+                }
+
                 ColumnLayout {
                     anchors.fill: parent
                     anchors.margins: 10
                     spacing: 6
-                    Text {
-                        text: qsTr("WORKSPACE")
-                        color: paletteColors.textMuted
-                        font.pixelSize: 10
-                        font.weight: Font.DemiBold
-                        font.letterSpacing: 1.1
-                        Layout.leftMargin: 8
-                        Layout.topMargin: 8
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.topMargin: 4
+                        spacing: 4
+                        Text {
+                            visible: !root.sidebarCollapsed
+                            text: qsTr("WORKSPACE")
+                            color: paletteColors.textMuted
+                            font.pixelSize: 10
+                            font.weight: Font.DemiBold
+                            font.letterSpacing: 1.1
+                            Layout.leftMargin: 8
+                            Layout.fillWidth: true
+                        }
+                        Item {
+                            visible: root.sidebarCollapsed
+                            Layout.fillWidth: true
+                        }
+                        Button {
+                            id: sidebarToggleBtn
+                            visible: root.hasUiPreferences
+                            flat: true
+                            hoverEnabled: true
+                            focusPolicy: Qt.StrongFocus
+                            Layout.preferredWidth: 28
+                            Layout.preferredHeight: 28
+                            Layout.alignment: root.sidebarCollapsed ? Qt.AlignHCenter : Qt.AlignVCenter
+                            Accessible.name: root.sidebarCollapsed ? qsTr("Expand sidebar") : qsTr("Collapse sidebar")
+                            ToolTip.visible: hovered
+                            ToolTip.text: Accessible.name
+                            ToolTip.delay: 350
+                            onClicked: UiPreferencesManager.toggleSidebar()
+                            contentItem: Text {
+                                text: root.sidebarCollapsed ? "»" : "«"
+                                color: paletteColors.textMuted
+                                font.pixelSize: 14
+                                font.bold: true
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                            }
+                            background: Rectangle {
+                                radius: RoTokens.radiusSm
+                                color: sidebarToggleBtn.hovered ? paletteColors.cardHover : "transparent"
+                                border.color: sidebarToggleBtn.activeFocus ? paletteColors.accent : "transparent"
+                                border.width: sidebarToggleBtn.activeFocus ? RoTokens.focusRingWidth : 0
+                            }
+                        }
                     }
-                    NavButton {
+
+                    RoNavItem {
+                        Layout.fillWidth: true
                         label: qsTr("Capture")
-                        glyphSource: "qrc:/qt/qml/ro_screenshot/assets/icon-capture.svg"
+                        iconSource: "qrc:/qt/qml/ro_screenshot/assets/icon-capture.svg"
                         active: root.currentTab === 0
+                        compact: root.sidebarCollapsed
                         colors: paletteColors
                         onClicked: root.currentTab = 0
                     }
-                    NavButton {
+                    RoNavItem {
+                        Layout.fillWidth: true
                         label: qsTr("Library")
-                        glyphSource: "qrc:/qt/qml/ro_screenshot/assets/icon-gallery.svg"
-                        badge: libraryManager.count > 0 ? libraryManager.count : 0
+                        iconSource: "qrc:/qt/qml/ro_screenshot/assets/icon-gallery.svg"
+                        badge: libraryManager.count > 0 ? String(libraryManager.count) : ""
                         active: root.currentTab === 1
+                        compact: root.sidebarCollapsed
                         colors: paletteColors
                         onClicked: root.currentTab = 1
                     }
-                    NavButton {
+                    RoNavItem {
+                        Layout.fillWidth: true
                         label: qsTr("Settings")
-                        glyphSource: "qrc:/qt/qml/ro_screenshot/assets/icon-settings.svg"
+                        iconSource: "qrc:/qt/qml/ro_screenshot/assets/icon-settings.svg"
                         active: root.currentTab === 2
+                        compact: root.sidebarCollapsed
                         colors: paletteColors
                         onClicked: root.currentTab = 2
                     }
@@ -194,11 +323,13 @@ ApplicationWindow {
                         Layout.fillHeight: true
                     }
                     Rectangle {
+                        visible: !root.sidebarCollapsed
                         Layout.fillWidth: true
                         Layout.preferredHeight: 1
                         color: paletteColors.border
                     }
                     Text {
+                        visible: !root.sidebarCollapsed
                         text: qsTr("QUICK KEYS")
                         color: paletteColors.textMuted
                         font.pixelSize: 10
@@ -208,18 +339,21 @@ ApplicationWindow {
                         Layout.topMargin: 8
                     }
                     KeyHint {
+                        visible: !root.sidebarCollapsed
                         title: qsTr("Region")
-                        key: "⇧ PrtSc"
+                        key: "Shift+PrtSc"
                         colors: paletteColors
                     }
                     KeyHint {
+                        visible: !root.sidebarCollapsed
                         title: qsTr("Screen")
                         key: "PrtSc"
                         colors: paletteColors
                     }
                     KeyHint {
+                        visible: !root.sidebarCollapsed
                         title: qsTr("Window")
-                        key: "⌥ PrtSc"
+                        key: "Alt+PrtSc"
                         colors: paletteColors
                     }
                     Item {
@@ -239,13 +373,14 @@ ApplicationWindow {
                         contentWidth: availableWidth
                         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
                         ColumnLayout {
-                            width: Math.min(parent.width, 1000)
-                            anchors.horizontalCenter: parent.horizontalCenter
+                            width: parent ? Math.min(parent.width, 1000) : 1000
+                            anchors.horizontalCenter: parent ? parent.horizontalCenter : undefined
                             spacing: 14
                             Rectangle {
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 252
-                                radius: 20
+                                Layout.minimumHeight: 252
+                                Layout.preferredHeight: Math.max(252, heroRow.implicitHeight + 56)
+                                radius: RoTokens.radiusLg
                                 color: paletteColors.card
                                 border.color: paletteColors.border
                                 border.width: 1
@@ -261,6 +396,7 @@ ApplicationWindow {
                                     opacity: 0.9
                                 }
                                 RowLayout {
+                                    id: heroRow
                                     anchors.fill: parent
                                     anchors.margins: 28
                                     spacing: 24
@@ -346,6 +482,7 @@ ApplicationWindow {
                                 Layout.topMargin: 4
                             }
                             GridLayout {
+                                id: modeGrid
                                 Layout.fillWidth: true
                                 columns: width > 660 ? 2 : 1
                                 columnSpacing: 12
@@ -353,7 +490,7 @@ ApplicationWindow {
                                 ModeCard {
                                     title: qsTr("Region")
                                     detail: qsTr("Draw a precise selection with the loupe.")
-                                    keyText: "⇧ PrtSc"
+                                    keyText: "Shift+PrtSc"
                                     glyphSource: "qrc:/qt/qml/ro_screenshot/assets/icon-crosshair.svg"
                                     colors: paletteColors
                                     onClicked: captureEngine.requestRegionCapture(0)
@@ -369,7 +506,7 @@ ApplicationWindow {
                                 ModeCard {
                                     title: qsTr("Active window")
                                     detail: qsTr("Keep the current window in focus.")
-                                    keyText: "⌥ PrtSc"
+                                    keyText: "Alt+PrtSc"
                                     glyphSource: "qrc:/qt/qml/ro_screenshot/assets/icon-window.svg"
                                     colors: paletteColors
                                     onClicked: captureEngine.requestWindowCapture(0)
@@ -377,16 +514,28 @@ ApplicationWindow {
                                 ModeCard {
                                     title: qsTr("Timed region")
                                     detail: qsTr("A five-second pause for menus and popovers.")
-                                    keyText: "⌃ PrtSc"
+                                    keyText: "Ctrl+PrtSc"
                                     glyphSource: "qrc:/qt/qml/ro_screenshot/assets/icon-timer.svg"
                                     colors: paletteColors
                                     onClicked: captureEngine.requestRegionCapture(5)
+                                }
+                                ModeCard {
+                                    Layout.columnSpan: modeGrid.columns > 1 ? 2 : 1
+                                    title: root.isRecordingNow ? qsTr("Stop screen recording") : qsTr("Screen Recording")
+                                    detail: root.isRecordingNow
+                                            ? qsTr("Recording active (%1). Click to stop and save.").arg(screenRecorderEngine.formattedDuration)
+                                            : qsTr("Record your display to video with floating HUD controls.")
+                                    keyText: root.isRecordingNow ? qsTr("Active") : qsTr("Video")
+                                    glyphSource: "qrc:/qt/qml/ro_screenshot/assets/icon-capture.svg"
+                                    activeState: root.isRecordingNow
+                                    colors: paletteColors
+                                    onClicked: root.toggleScreenRecording()
                                 }
                             }
                             Rectangle {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 52
-                                radius: 13
+                                radius: RoTokens.radiusMd
                                 color: paletteColors.shell
                                 border.color: paletteColors.border
                                 border.width: 1
@@ -403,7 +552,7 @@ ApplicationWindow {
                                         Layout.fillWidth: true
                                     }
                                     Text {
-                                        text: "⌃⇧R"
+                                        text: "Ctrl+Shift+R"
                                         color: paletteColors.textSoft
                                         font.family: "monospace"
                                         font.pixelSize: 11
@@ -415,6 +564,9 @@ ApplicationWindow {
                                         onClicked: captureEngine.requestLastRegionCapture(0)
                                     }
                                 }
+                            }
+                            Item {
+                                Layout.preferredHeight: 8
                             }
                         }
                     }
@@ -431,17 +583,17 @@ ApplicationWindow {
 
     Rectangle {
         parent: Overlay.overlay
-        width: Math.min(440, parent.width - 40)
+        width: parent ? Math.min(440, parent.width - 40) : 440
         height: toastRow.implicitHeight + 24
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: parent.bottom
+        anchors.horizontalCenter: parent ? parent.horizontalCenter : undefined
+        anchors.bottom: parent ? parent.bottom : undefined
         anchors.bottomMargin: 26
-        radius: 13
+        radius: RoTokens.radiusMd
         color: paletteColors.cardStrong
         border.color: root.statusIsError ? paletteColors.danger : paletteColors.success
         border.width: 1
-        visible: root.statusMessage.length > 0
-        opacity: visible ? 1 : 0
+        opacity: root.statusMessage.length > 0 ? 1 : 0
+        visible: opacity > 0
         z: 1000
         Behavior on opacity {
             NumberAnimation {
@@ -469,59 +621,8 @@ ApplicationWindow {
         }
     }
 
-    component NavButton: Button {
-        id: navButton
-        property string label: ""
-        property string glyphSource: ""
-        property int badge: 0
-        property bool active: false
-        property var colors: RoPalette
-        Layout.fillWidth: true
-        implicitHeight: 42
-        hoverEnabled: true
-        focusPolicy: Qt.StrongFocus
-        Accessible.name: label
-        contentItem: RowLayout {
-            spacing: 10
-            RoIcon {
-                color: navButton.active ? RoPalette.selectionText : RoPalette.textMuted
-                iconSource: navButton.glyphSource
-                sourceSize.width: 17
-                sourceSize.height: 17
-                Layout.preferredWidth: 17
-                Layout.preferredHeight: 17
-            }
-            Text {
-                text: navButton.label
-                color: navButton.active ? RoPalette.selectionText : navButton.colors.textMuted
-                font.pixelSize: 13
-                font.weight: navButton.active ? Font.DemiBold : Font.Normal
-                Layout.fillWidth: true
-            }
-            Rectangle {
-                visible: navButton.badge > 0
-                Layout.preferredWidth: Math.max(19, badgeText.implicitWidth + 8)
-                Layout.preferredHeight: 19
-                radius: 9.5
-                color: navButton.active ? RoPalette.selectionText : navButton.colors.cardHover
-                Text {
-                    id: badgeText
-                    anchors.centerIn: parent
-                    text: navButton.badge
-                    color: navButton.active ? navButton.colors.accent : navButton.colors.textSoft
-                    font.pixelSize: 10
-                    font.weight: Font.DemiBold
-                }
-            }
-        }
-        background: Rectangle {
-            radius: 10
-            color: navButton.active ? navButton.colors.accent : (navButton.hovered ? navButton.colors.cardHover : "transparent")
-            border.color: navButton.activeFocus ? navButton.colors.accent : "transparent"
-            border.width: navButton.activeFocus ? 2 : 0
-        }
-    }
     component KeyHint: RowLayout {
+        id: keyHint
         property string title: ""
         property string key: ""
         property var colors: RoPalette
@@ -529,14 +630,14 @@ ApplicationWindow {
         Layout.leftMargin: 8
         Layout.rightMargin: 8
         Text {
-            text: parent.title
-            color: parent.colors.textSoft
+            text: keyHint.title
+            color: keyHint.colors.textSoft
             font.pixelSize: 11
             Layout.fillWidth: true
         }
         Text {
-            text: parent.key
-            color: parent.colors.textMuted
+            text: keyHint.key
+            color: keyHint.colors.textMuted
             font.pixelSize: 10
             font.family: "monospace"
         }
@@ -547,25 +648,28 @@ ApplicationWindow {
         property string detail: ""
         property string keyText: ""
         property string glyphSource: ""
+        property bool activeState: false
         property var colors: RoPalette
         Layout.fillWidth: true
-        Layout.preferredHeight: 112
+        Layout.preferredHeight: 106
+        padding: 15
         hoverEnabled: true
         focusPolicy: Qt.StrongFocus
         Accessible.name: title
         Accessible.description: detail
         contentItem: RowLayout {
-            anchors.fill: parent
-            anchors.margins: 15
             spacing: 13
             Rectangle {
                 Layout.preferredWidth: 42
                 Layout.preferredHeight: 42
                 radius: RoTokens.radiusMd
-                color: modeButton.colors.accentSoft
+                color: modeButton.activeState
+                       ? RoPalette.alpha(modeButton.colors.danger, 0.16)
+                       : modeButton.colors.accentSoft
                 RoIcon {
                     anchors.centerIn: parent
                     iconSource: modeButton.glyphSource
+                    color: modeButton.activeState ? modeButton.colors.danger : modeButton.colors.accent
                     sourceSize.width: 21
                     sourceSize.height: 21
                 }
@@ -589,17 +693,20 @@ ApplicationWindow {
             }
             Text {
                 text: modeButton.keyText
-                color: modeButton.colors.textSoft
+                color: modeButton.activeState ? modeButton.colors.danger : modeButton.colors.textSoft
                 font.family: "monospace"
                 font.pixelSize: 10
+                font.bold: modeButton.activeState
                 Layout.alignment: Qt.AlignTop
             }
         }
         background: Rectangle {
-            radius: 15
+            radius: RoTokens.radiusMd
             color: modeButton.hovered ? modeButton.colors.cardHover : modeButton.colors.card
-            border.color: modeButton.activeFocus || modeButton.hovered ? modeButton.colors.accentMuted : modeButton.colors.border
-            border.width: 1
+            border.color: modeButton.activeFocus
+                          ? modeButton.colors.accent
+                          : (modeButton.activeState ? modeButton.colors.danger : (modeButton.hovered ? modeButton.colors.accentMuted : modeButton.colors.border))
+            border.width: modeButton.activeFocus ? RoTokens.focusRingWidth : 1
         }
     }
 }

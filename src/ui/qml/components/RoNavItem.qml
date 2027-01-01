@@ -43,11 +43,22 @@ Rectangle {
 
     Rectangle {
         anchors.fill: parent
-        radius: parent.radius
+        anchors.margins: root.active ? -2 : 0
+        radius: root.active ? parent.radius + 2 : parent.radius
         color: "transparent"
         border.width: RoTokens.focusRingWidth
-        border.color: RoPalette.accent
+        border.color: root.active
+                      ? (root.colors ? root.colors.text : RoPalette.text)
+                      : (root.colors ? root.colors.accent : RoPalette.accent)
         visible: root.activeFocus
+    }
+    Rectangle {
+        anchors.fill: parent
+        radius: parent.radius
+        color: "transparent"
+        border.width: 1
+        border.color: RoPalette.selectionText
+        visible: root.activeFocus && root.active
     }
 
     RowLayout {
@@ -74,15 +85,14 @@ Rectangle {
             visible: !compact
             color: root.active ? RoPalette.selectionText : (root.colors ? root.colors.textMuted : RoPalette.textMuted)
             font.pixelSize: 13
-            font.bold: root.active
             font.weight: root.active ? Font.DemiBold : Font.Normal
             Layout.fillWidth: true
             elide: Text.ElideRight
         }
         Rectangle {
             visible: !compact && root.badge.length > 0
-            implicitWidth: Math.max(22, badgeText.implicitWidth + 12)
-            height: 20
+            Layout.preferredWidth: Math.max(22, badgeText.implicitWidth + 12)
+            Layout.preferredHeight: 20
             radius: 10
             color: root.active ? (root.colors ? root.colors.accentHover : RoPalette.accentHover) : (root.colors ? root.colors.cardHover : RoPalette.cardHover)
             Text {

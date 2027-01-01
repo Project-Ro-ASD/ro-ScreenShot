@@ -1,109 +1,171 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Dialogs
 import QtQuick.Layouts
 
 RoDialog {
     id: pdfDialog
-    title: "PDF Raporu ve Kılavuz Üretici"
+    title: qsTr("Export PDF Report")
     modal: true
-    width: 520
-    height: 420
-    x: (parent.width - width) / 2
-    y: (parent.height - height) / 2
+    width: 540
+    height: 450
+    anchors.centerIn: Overlay.overlay
 
     property int selectedCount: 0
     signal generateRequested(string title, string notes, string outputPath)
+
+    FileDialog {
+        id: savePdfDialog
+        title: qsTr("Save PDF report")
+        fileMode: FileDialog.SaveFile
+        nameFilters: [qsTr("PDF Documents (*.pdf)")]
+        currentFolder: (typeof settingsManager !== "undefined" && settingsManager && settingsManager.saveDirectory)
+                       ? ("file://" + encodeURI(settingsManager.saveDirectory).replace(/#/g, "%23").replace(/\?/g, "%3F")) : ""
+        onAccepted: {
+            var p = decodeURIComponent(selectedFile.toString());
+            if (p.startsWith("file://"))
+                p = p.substring(7);
+            if (p.length > 0)
+                pathField.text = p;
+        }
+    }
 
     header: Rectangle {
         height: 52
         color: pdfDialog.shellColor
         radius: pdfDialog.surfaceRadius
 
-        Text {
-            anchors.centerIn: parent
-            text: "📑 PDF Raporu Oluştur (" + selectedCount + " Görsel)"
-            color: pdfDialog.textColor
-            font.pixelSize: 16
-            font.bold: true
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 18
+            anchors.rightMargin: 18
+            Text {
+                text: qsTr("Export PDF Report (%1 images)").arg(pdfDialog.selectedCount)
+                color: pdfDialog.textColor
+                font.pixelSize: 15
+                font.bold: true
+                Layout.fillWidth: true
+            }
         }
     }
 
-    contentItem: ColumnLayout {
-        spacing: 14
+    contentItem: Item {
+        ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 16
+            spacing: 12
 
-        Text {
-            text: "Rapor Başlığı:"
-            color: pdfDialog.mutedTextColor
-            font.pixelSize: 13
-        }
+            Text {
+                text: qsTr("Report title:")
+                color: pdfDialog.mutedTextColor
+                font.pixelSize: 13
+            }
 
-        TextField {
-            id: titleField
-            Layout.fillWidth: true
-            text: "ro-ScreenShot Hata & Arayüz Raporu"
-            color: "white"
-            background: Rectangle { color: pdfDialog.shellColor; radius: RoTokens.radiusSm; border.color: pdfDialog.borderColor }
-        }
-
-        Text {
-            text: "Açıklama / Notlar:"
-            color: pdfDialog.mutedTextColor
-            font.pixelSize: 13
-        }
-
-        Rectangle {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 90
-            color: pdfDialog.shellColor
-            radius: RoTokens.radiusXs
-            border.color: pdfDialog.borderColor
-
-            ScrollView {
-                anchors.fill: parent
-                anchors.margins: 6
-                clip: true
-
-                TextEdit {
-                    id: notesField
-                    color: "white"
-                    font.pixelSize: 12
-                    wrapMode: TextEdit.Wrap
-                    selectByMouse: true
+            TextField {
+                id: titleField
+                Layout.fillWidth: true
+                text: qsTr("ro-ScreenShot Report")
+                color: pdfDialog.textColor
+                placeholderTextColor: pdfDialog.mutedTextColor
+                Accessible.name: qsTr("PDF report title")
+                background: Rectangle {
+                    implicitHeight: 36
+                    color: pdfDialog.shellColor
+                    radius: RoTokens.radiusSm
+                    border.color: titleField.activeFocus ? pdfDialog.accentColor : pdfDialog.borderColor
+                    border.width: titleField.activeFocus ? RoTokens.focusRingWidth : 1
                 }
             }
-        }
 
-        Text {
-            text: "Kayıt Dosyası:"
-            color: pdfDialog.mutedTextColor
-            font.pixelSize: 13
-        }
+            Text {
+                text: qsTr("Notes / description:")
+                color: pdfDialog.mutedTextColor
+                font.pixelSize: 13
+            }
 
-        TextField {
-            id: pathField
-            Layout.fillWidth: true
-            text: "/tmp/ro_screenshot_report.pdf"
-            color: "white"
-            background: Rectangle { color: pdfDialog.shellColor; radius: RoTokens.radiusSm; border.color: pdfDialog.borderColor }
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 96
+                color: pdfDialog.shellColor
+                radius: RoTokens.radiusSm
+                border.color: notesField.activeFocus ? pdfDialog.accentColor : pdfDialog.borderColor
+                border.width: notesField.activeFocus ? RoTokens.focusRingWidth : 1
+
+                ScrollView {
+                    anchors.fill: parent
+                    anchors.margins: 8
+                    clip: true
+
+                    TextEdit {
+                        id: notesField
+                        width: parent.width
+                        color: pdfDialog.textColor
+                        font.pixelSize: 12
+                        wrapMode: TextEdit.Wrap
+                        selectByMouse: true
+                        Accessible.name: qsTr("PDF report notes")
+                    }
+                }
+            }
+
+            Text {
+                text: qsTr("Output file:")
+                color: pdfDialog.mutedTextColor
+                font.pixelSize: 13
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+
+                TextField {
+                    id: pathField
+                    Layout.fillWidth: true
+                    text: ((typeof settingsManager !== "undefined" && settingsManager && settingsManager.saveDirectory) ? settingsManager.saveDirectory : "/tmp") + "/ro_screenshot_report.pdf"
+                    color: pdfDialog.textColor
+                    placeholderTextColor: pdfDialog.mutedTextColor
+                    Accessible.name: qsTr("PDF output file path")
+                    background: Rectangle {
+                        implicitHeight: 36
+                        color: pdfDialog.shellColor
+                        radius: RoTokens.radiusSm
+                        border.color: pathField.activeFocus ? pdfDialog.accentColor : pdfDialog.borderColor
+                        border.width: pathField.activeFocus ? RoTokens.focusRingWidth : 1
+                    }
+                }
+
+                RoButton {
+                    text: qsTr("Browse")
+                    colors: pdfDialog.colors
+                    implicitHeight: 36
+                    Accessible.name: qsTr("Browse for PDF output file")
+                    onClicked: savePdfDialog.open()
+                }
+            }
+
+            Item { Layout.fillHeight: true }
         }
     }
 
     footer: DialogButtonBox {
+        padding: 12
         background: Rectangle { color: pdfDialog.shellColor; radius: pdfDialog.surfaceRadius }
-        Button {
-            text: "İptal"
+        RoButton {
+            text: qsTr("Cancel")
+            variant: "secondary"
+            colors: pdfDialog.colors
+            implicitHeight: 34
             DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
-            background: Rectangle { radius: RoTokens.radiusSm; color: pdfDialog.elevatedColor }
-            contentItem: Text { text: "İptal"; color: "white"; horizontalAlignment: Text.AlignHCenter }
         }
-        Button {
-            text: "PDF Oluştur"
+        RoButton {
+            text: qsTr("Generate PDF")
+            variant: "primary"
+            colors: pdfDialog.colors
+            implicitHeight: 34
+            enabled: pathField.text.trim().length > 0
             DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
-            background: Rectangle { radius: RoTokens.radiusXs; color: RoPalette.accent }
-            contentItem: Text { text: "PDF Oluştur"; color: "white"; font.bold: true; horizontalAlignment: Text.AlignHCenter }
             onClicked: {
-                pdfDialog.generateRequested(titleField.text, notesField.text, pathField.text);
-                pdfDialog.accept();
+                pdfDialog.generateRequested(titleField.text, notesField.text, pathField.text.trim());
             }
         }
     }

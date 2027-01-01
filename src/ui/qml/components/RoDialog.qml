@@ -6,7 +6,7 @@ Dialog {
 
     property var colors: RoPalette
     property int surfaceRadius: RoTokens.radiusLg
-    readonly property color shellColor: colors && colors.shellAlt ? colors.shellAlt : RoPalette.text
+    readonly property color shellColor: colors && colors.shellAlt ? colors.shellAlt : RoPalette.shellAlt
     readonly property color elevatedColor: colors && colors.cardStrong ? colors.cardStrong : RoPalette.cardStrong
     readonly property color borderColor: colors && colors.border ? colors.border : RoPalette.border
     readonly property color textColor: colors && colors.text ? colors.text : RoPalette.text
@@ -36,7 +36,7 @@ Dialog {
 
     background: Rectangle {
         radius: root.surfaceRadius
-        color: root.colors && root.colors.card ? root.colors.card : RoPalette.text
+        color: root.colors && root.colors.card ? root.colors.card : RoPalette.card
         border.color: root.borderColor
         border.width: 1
     }

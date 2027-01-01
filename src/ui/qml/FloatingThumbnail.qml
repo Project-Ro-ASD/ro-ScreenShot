@@ -12,7 +12,7 @@ Window {
 
     property string imagePath: ""
     property string fileName: ""
-    property bool hasFile: imagePath.length > 0
+    readonly property bool hasFile: imagePath.length > 0
 
     x: Screen.virtualX + Screen.desktopAvailableWidth - width - 24
     y: Screen.virtualY + Screen.desktopAvailableHeight - height - 40
@@ -28,10 +28,37 @@ Window {
         onTriggered: toastWindow.dismiss()
     }
 
+    function encodeFileUrl(localPath) {
+        if (!localPath || localPath.length === 0)
+            return "";
+        return "file://" + encodeURI(localPath).replace(/#/g, "%23").replace(/\?/g, "%3F");
+    }
+
+    function openCurrentFileInFolder() {
+        const targetPath = toastWindow.imagePath;
+        if (targetPath.length > 0 && typeof libraryManager !== "undefined" && libraryManager) {
+            const total = libraryManager.count;
+            for (let i = 0; i < total; ++i) {
+                if (libraryManager.getFilePath(i) === targetPath) {
+                    libraryManager.openInFolder(i);
+                    return;
+                }
+            }
+            const lastSlash = targetPath.lastIndexOf("/");
+            if (lastSlash > 0) {
+                const folderPath = targetPath.substring(0, lastSlash);
+                Qt.openUrlExternally(encodeFileUrl(folderPath));
+                return;
+            }
+        }
+        if (typeof settingsManager !== "undefined" && settingsManager) {
+            settingsManager.openSaveDirectory();
+        }
+    }
+
     function showToast(path, name) {
         imagePath = path || "";
         fileName = name || qsTr("Screenshot");
-        hasFile = imagePath.length > 0;
         visible = true;
         hideTimer.restart();
     }
@@ -47,11 +74,13 @@ Window {
         border.color: RoPalette.border
         border.width: 1
 
-        MouseArea {
-            anchors.fill: parent
-            hoverEnabled: true
-            onEntered: hideTimer.stop()
-            onExited: hideTimer.restart()
+        HoverHandler {
+            onHoveredChanged: {
+                if (hovered)
+                    hideTimer.stop();
+                else
+                    hideTimer.restart();
+            }
         }
 
         RowLayout {
@@ -68,9 +97,11 @@ Window {
                 clip: true
                 Image {
                     anchors.fill: parent
-                    source: toastWindow.imagePath ? "file://" + toastWindow.imagePath : ""
+                    source: toastWindow.encodeFileUrl(toastWindow.imagePath)
+                    sourceSize: Qt.size(200, 200)
                     fillMode: Image.PreserveAspectCrop
                     asynchronous: true
+                    cache: false
                 }
                 Rectangle {
                     anchors.left: parent.left
@@ -95,20 +126,26 @@ Window {
                         Layout.fillWidth: true
                     }
                     Button {
+                        id: dismissBtn
                         text: "×"
+                        hoverEnabled: true
+                        focusPolicy: Qt.StrongFocus
                         implicitWidth: 28
                         implicitHeight: 28
+                        Accessible.name: qsTr("Dismiss capture preview")
                         onClicked: toastWindow.dismiss()
                         contentItem: Text {
-                            text: parent.text
+                            text: dismissBtn.text
                             color: RoPalette.textMuted
-                            font.pixelSize: 20
+                            font.pixelSize: 18
                             horizontalAlignment: Text.AlignHCenter
                             verticalAlignment: Text.AlignVCenter
                         }
                         background: Rectangle {
                             radius: RoTokens.radiusSm
-                            color: parent.hovered ? RoPalette.cardHover : "transparent"
+                            color: dismissBtn.hovered ? RoPalette.cardHover : "transparent"
+                            border.color: dismissBtn.activeFocus ? RoPalette.accent : "transparent"
+                            border.width: dismissBtn.activeFocus ? RoTokens.focusRingWidth : 0
                         }
                     }
                 }
@@ -124,48 +161,31 @@ Window {
                 }
                 RowLayout {
                     spacing: 7
-                    Button {
+                    RoButton {
                         text: qsTr("Copy")
+                        variant: "primary"
+                        implicitHeight: 30
+                        leftPadding: 12
+                        rightPadding: 12
+                        radiusValue: RoTokens.radiusSm
+                        Accessible.name: qsTr("Copy screenshot to clipboard")
                         onClicked: {
                             captureEngine.copyImageToClipboard(toastWindow.imagePath);
                             toastWindow.dismiss();
                         }
-                        contentItem: Text {
-                            text: parent.text
-                            color: RoPalette.selectionText
-                            font.pixelSize: 11
-                            font.weight: Font.DemiBold
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                        }
-                        background: Rectangle {
-                            implicitWidth: 68
-                            implicitHeight: 30
-                            radius: 9
-                            color: parent.hovered ? RoPalette.accentHover : RoPalette.accent
-                        }
                     }
-                    Button {
+                    RoButton {
                         visible: toastWindow.hasFile
                         text: qsTr("Open folder")
+                        variant: "secondary"
+                        implicitHeight: 30
+                        leftPadding: 12
+                        rightPadding: 12
+                        radiusValue: RoTokens.radiusSm
+                        Accessible.name: qsTr("Open screenshot folder")
                         onClicked: {
-                            libraryManager.openInFolder(0);
+                            toastWindow.openCurrentFileInFolder();
                             toastWindow.dismiss();
-                        }
-                        contentItem: Text {
-                            text: parent.text
-                            color: RoPalette.textMuted
-                            font.pixelSize: 11
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                        }
-                        background: Rectangle {
-                            implicitWidth: 92
-                            implicitHeight: 30
-                            radius: 9
-                            color: parent.hovered ? RoPalette.cardHover : RoPalette.cardStrong
-                            border.color: RoPalette.border
-                            border.width: 1
                         }
                     }
                 }

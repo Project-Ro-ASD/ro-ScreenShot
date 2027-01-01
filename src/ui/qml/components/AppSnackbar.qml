@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import QtQuick.Effects
 
 Item {
     id: snackbarRoot
@@ -20,6 +19,7 @@ Item {
     anchors.horizontalCenter: parent ? parent.horizontalCenter : undefined
     anchors.bottom: parent ? parent.bottom : undefined
     anchors.bottomMargin: 24
+    visible: bg.opacity > 0
     z: 9999
 
     function showMessage(text, type, actionText, actionCallback) {
@@ -82,10 +82,12 @@ Item {
         }
         border.width: 1.5
         opacity: snackbarRoot.isShowing ? 1.0 : 0.0
-        y: snackbarRoot.isShowing ? 0 : 20
+        transform: Translate {
+            y: snackbarRoot.isShowing ? 0 : 20
+            Behavior on y { NumberAnimation { duration: motion.standard; easing.type: Easing.OutCubic } }
+        }
 
         Behavior on opacity { NumberAnimation { duration: motion.standard } }
-        Behavior on y { NumberAnimation { duration: motion.standard; easing.type: Easing.OutCubic } }
 
         RowLayout {
             anchors.fill: parent
@@ -104,8 +106,12 @@ Item {
 
             // Optional action button (e.g. Undo)
             Button {
+                id: actionBtn
                 visible: snackbarRoot.currentActionText.length > 0
                 text: snackbarRoot.currentActionText
+                hoverEnabled: true
+                focusPolicy: Qt.StrongFocus
+                Accessible.name: snackbarRoot.currentActionText
                 onClicked: {
                     if (snackbarRoot.currentActionCallback) {
                         snackbarRoot.currentActionCallback()
@@ -113,31 +119,54 @@ Item {
                     snackbarRoot.dismiss()
                 }
                 contentItem: Text {
-                    text: parent.text
-                    color: RoPalette.accent
+                    id: actionLabel
+                    text: actionBtn.text
+                    color: (snackbarRoot.colors && snackbarRoot.colors.accent) ? snackbarRoot.colors.accent : RoPalette.accent
                     font.pixelSize: 12
                     font.bold: true
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
                 }
                 background: Rectangle {
-                    implicitWidth: 60
+                    implicitWidth: Math.max(60, actionLabel.implicitWidth + 16)
                     implicitHeight: 28
-                    color: parent.hovered ? RoPalette.cardStrong : "transparent"
-                    radius: 4
+                    color: actionBtn.hovered
+                           ? ((snackbarRoot.colors && snackbarRoot.colors.accentSoft) ? snackbarRoot.colors.accentSoft : RoPalette.accentSoft)
+                           : "transparent"
+                    border.color: actionBtn.activeFocus
+                                  ? ((snackbarRoot.colors && snackbarRoot.colors.accent) ? snackbarRoot.colors.accent : RoPalette.accent)
+                                  : "transparent"
+                    border.width: actionBtn.activeFocus ? RoTokens.focusRingWidth : 0
+                    radius: RoTokens.radiusXs
                 }
             }
 
             // Close button
             Button {
+                id: closeBtn
                 flat: true
+                hoverEnabled: true
+                focusPolicy: Qt.StrongFocus
+                Accessible.name: qsTr("Dismiss notification")
                 onClicked: snackbarRoot.dismiss()
                 contentItem: Text {
                     text: "✕"
                     color: (snackbarRoot.colors && snackbarRoot.colors.textSoft) ? snackbarRoot.colors.textSoft : RoPalette.textMuted
                     font.pixelSize: 12
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
                 }
-                background: Item {
+                background: Rectangle {
                     implicitWidth: 24
                     implicitHeight: 24
+                    radius: RoTokens.radiusXs
+                    color: closeBtn.hovered
+                           ? ((snackbarRoot.colors && snackbarRoot.colors.cardHover) ? snackbarRoot.colors.cardHover : RoPalette.cardHover)
+                           : "transparent"
+                    border.color: closeBtn.activeFocus
+                                  ? ((snackbarRoot.colors && snackbarRoot.colors.accent) ? snackbarRoot.colors.accent : RoPalette.accent)
+                                  : "transparent"
+                    border.width: closeBtn.activeFocus ? RoTokens.focusRingWidth : 0
                 }
             }
         }

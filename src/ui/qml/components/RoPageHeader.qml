@@ -24,7 +24,6 @@ ColumnLayout {
                 color: root.colors ? root.colors.text : RoPalette.text
 
                 font.pixelSize: 20
-                font.bold: true
                 font.weight: Font.DemiBold
             }
             Text {
@@ -38,8 +37,8 @@ ColumnLayout {
 
         Rectangle {
             visible: root.statusText.length > 0
-            height: 26
-            implicitWidth: statusRow.implicitWidth + 18
+            Layout.preferredHeight: 26
+            Layout.preferredWidth: statusRow.implicitWidth + 18
             radius: 13
             color: root.colors ? root.colors.card : RoPalette.card
             border.color: root.colors ? root.colors.border : RoPalette.border
@@ -49,7 +48,7 @@ ColumnLayout {
                 anchors.centerIn: parent
                 spacing: 6
                 Rectangle {
-                    width: 7; height: 7; radius: 3.5
+                    Layout.preferredWidth: 7; Layout.preferredHeight: 7; radius: 3.5
                     color: root.statusActive ? (root.colors ? root.colors.success : RoPalette.success) : (root.colors ? root.colors.muted : RoPalette.placeholder)
                 }
                 Text {

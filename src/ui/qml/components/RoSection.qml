@@ -44,7 +44,6 @@ Rectangle {
                 color: root.colors ? root.colors.text : RoPalette.text
 
                 font.pixelSize: 14
-                font.bold: true
                 font.weight: Font.DemiBold
                 Layout.fillWidth: true
             }

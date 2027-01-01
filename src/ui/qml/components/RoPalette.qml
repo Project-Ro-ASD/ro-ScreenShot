@@ -13,7 +13,7 @@ QtObject {
     readonly property color shellAlt: activePalette.surface
     readonly property color card: activePalette.surface
     readonly property color cardStrong: activePalette.surfaceAlt
-    readonly property color cardHover: activePalette.surfaceAlt
+    readonly property color cardHover: darkMode ? Qt.lighter(activePalette.surfaceAlt, 1.08) : Qt.darker(activePalette.surfaceAlt, 1.03)
     readonly property color codeBg: darkMode ? activePalette.bg : activePalette.surfaceAlt
     readonly property color border: activePalette.border
     readonly property color controlBorder: activePalette.controlBorder
@@ -39,5 +39,5 @@ QtObject {
     readonly property color dangerText: activePalette.bg
     readonly property color scrim: "black"
     readonly property color guide: "white"
-    function alpha(value, opacity) { return Qt.rgba(value.r, value.g, value.b, opacity); }
+    function alpha(value, opacity) { return Qt.alpha(value, opacity); }
 }

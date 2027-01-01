@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Effects
 
 Button {
     id: control
@@ -27,7 +26,6 @@ Button {
     Accessible.description: tooltipText
 
     contentItem: Item {
-        anchors.fill: parent
         RoIcon {
             color: control.iconColor
             anchors.centerIn: parent

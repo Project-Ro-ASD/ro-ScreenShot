@@ -4,6 +4,7 @@
 #include <QPainter>
 #include <QQuickImageProvider>
 #include <QSvgRenderer>
+#include <algorithm>
 
 namespace ro_screenshot {
 
@@ -22,11 +23,23 @@ public:
                           name);
     if (!renderer.isValid())
       return {};
-    const QSize dimensions =
-        requestedSize.isValid() ? requestedSize : QSize(20, 20);
+
+    QSize dimensions(20, 20);
+    if (requestedSize.width() > 0 && requestedSize.height() > 0) {
+      dimensions = requestedSize;
+    } else if (requestedSize.width() > 0) {
+      dimensions = QSize(requestedSize.width(), requestedSize.width());
+    } else if (requestedSize.height() > 0) {
+      dimensions = QSize(requestedSize.height(), requestedSize.height());
+    }
+    dimensions.setWidth(std::clamp(dimensions.width(), 1, 512));
+    dimensions.setHeight(std::clamp(dimensions.height(), 1, 512));
+
     QImage image(dimensions, QImage::Format_ARGB32_Premultiplied);
     image.fill(Qt::transparent);
     QPainter painter(&image);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
     renderer.render(&painter);
     painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
     painter.fillRect(image.rect(), tint);

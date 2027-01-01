@@ -23,6 +23,12 @@ Item {
         anchors.fill: parent
         color: RoPalette.scrim
         opacity: 0.46
+
+        MouseArea {
+            anchors.fill: parent
+            hoverEnabled: true
+            preventStealing: true
+        }
     }
 
     Rectangle {
