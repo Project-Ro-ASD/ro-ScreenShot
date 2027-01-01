@@ -20,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Display name follows the system language: Screenshot / Ekran Görüntüsü.
 
-## [1.0.0] - 2026-09-02
+## [1.0.0] - 2026-12-15
 
 ### Added
 - **Modern C++20 Core Architecture:** High-performance screen capture, settings management, and gallery model.

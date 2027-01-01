@@ -42,13 +42,14 @@ jobs:
 
   build:
     name: Build & Test (Fedora 44)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     container:
       image: fedora:44
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
       - name: Install dependencies
         run: |
@@ -59,15 +60,16 @@ jobs:
             ninja-build \
             qt6-qtbase-devel \
             qt6-qtdeclarative-devel \
-            qt6-qtwayland-devel \
             qt6-qtmultimedia-devel \
             qt6-qtsvg-devel \
+            openssl-devel \
             qt6-qtimageformats \
             dbus-daemon \
             shadow-utils \
             util-linux \
             clang-tools-extra \
-            desktop-file-utils
+            desktop-file-utils \
+            appstream
 
       - name: Verify shared theme contract
         run: |
@@ -102,11 +104,10 @@ jobs:
             XDG_RUNTIME_DIR=/tmp/ro-screenshot-runtime \
             XDG_DATA_HOME=/home/ro-test/.local/share \
             TMPDIR=/home/ro-test/tmp \
-            ctest --test-dir build --output-on-failure
+            ctest --test-dir build --output-on-failure --timeout 300
 
       - name: Verify desktop entry and AppStream metadata
         run: |
-          dnf install -y appstream
           desktop-file-validate data/org.ro_asd.ro_screenshot.desktop
           appstreamcli validate --no-net data/org.ro_asd.ro_screenshot.metainfo.xml
 

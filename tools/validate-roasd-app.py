@@ -3,7 +3,7 @@ import json
 import os
 from pathlib import Path
 
-CONFIG = Path('.roasd/app.json')
+CONFIG = Path(__file__).resolve().parents[1] / '.roasd/app.json'
 REQUIRED_ARCHES = {'x86_64', 'aarch64'}
 
 
@@ -12,20 +12,31 @@ def fail(message: str) -> None:
 
 
 def main() -> None:
-    data = json.loads(CONFIG.read_text(encoding='utf-8'))
+    try:
+        data = json.loads(CONFIG.read_text(encoding='utf-8'))
+    except (OSError, json.JSONDecodeError) as exc:
+        fail(f'could not read {CONFIG}: {exc}')
+
+    if not isinstance(data, dict):
+        fail(f'{CONFIG} must contain a JSON object')
     if data.get('schema_version') != 1:
         fail('schema_version must be 1')
     if data.get('fedora_release') != 44:
         fail('fedora_release must be 44 for Ro-ASD v1')
     if data.get('trusted_release_workflow') != '.github/workflows/release.yml':
         fail('trusted_release_workflow must remain .github/workflows/release.yml')
+    if not isinstance(data.get('source_rpm'), bool):
+        fail('source_rpm must be a boolean')
 
-    arches = set(data.get('architectures') or [])
-    if not arches or not arches.issubset(REQUIRED_ARCHES):
+    raw_arches = data.get('architectures')
+    if not isinstance(raw_arches, list) or not raw_arches or any(not isinstance(item, str) for item in raw_arches):
+        fail('architectures must be a non-empty list of architecture strings')
+    arches = set(raw_arches)
+    if not arches.issubset(REQUIRED_ARCHES):
         fail('architectures must contain x86_64 and/or aarch64 only')
 
-    packages = data.get('package_names') or []
-    if not packages or any(not isinstance(item, str) or not item for item in packages):
+    packages = data.get('package_names')
+    if not isinstance(packages, list) or not packages or any(not isinstance(item, str) or not item for item in packages):
         fail('package_names must contain at least one non-empty package name')
 
     component = data.get('component')

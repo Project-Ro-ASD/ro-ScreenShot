@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.22)
 project(ro-screenshot
     VERSION 1.0.2
     DESCRIPTION "Modern Linux & Wayland Screen Capture & Gallery Tool"
-    HOMEPAGE_URL "https://github.com/Project-Ro-ASD/Ro-ScreenShot"
+    HOMEPAGE_URL "https://github.com/Project-Ro-ASD/ro-ScreenShot"
     LANGUAGES CXX
 )
 
@@ -34,6 +34,10 @@ endif()
 option(ENABLE_ASAN "Enable AddressSanitizer" OFF)
 option(ENABLE_UBSAN "Enable UndefinedBehaviorSanitizer" OFF)
 option(ENABLE_TSAN "Enable ThreadSanitizer" OFF)
+
+if(ENABLE_ASAN AND ENABLE_TSAN)
+    message(FATAL_ERROR "ENABLE_ASAN and ENABLE_TSAN cannot be enabled simultaneously.")
+endif()
 
 if(ENABLE_ASAN)
     add_compile_options(-fsanitize=address -fno-omit-frame-pointer)
@@ -67,6 +71,7 @@ endif()
 
 qt_standard_project_setup(REQUIRES 6.5)
 qt_policy(SET QTP0004 NEW)
+find_package(OpenSSL 3.0 REQUIRED COMPONENTS Crypto)
 
 set(RO_SCREENSHOT_SOURCES
     src/core/Types.hpp
@@ -74,6 +79,12 @@ set(RO_SCREENSHOT_SOURCES
     src/core/SettingsManager.cpp
     src/core/LibraryManager.hpp
     src/core/LibraryManager.cpp
+    src/core/library/AnnotationCommands.hpp
+    src/core/library/AnnotationEngine.hpp
+    src/core/library/AnnotationTypes.hpp
+    src/core/library/ScanWorker.hpp
+    src/core/library/ThumbnailCache.hpp
+    src/core/library/TrashManager.hpp
     src/core/CaptureEngine.hpp
     src/core/CaptureEngine.cpp
     src/core/DBusService.hpp
@@ -146,9 +157,26 @@ set(RO_SCREENSHOT_SOURCES
     src/core/advanced/LivePresentationOverlay.cpp
 )
 
+add_library(ro-screenshot-core STATIC
+    ${RO_SCREENSHOT_SOURCES}
+)
+
+target_include_directories(ro-screenshot-core PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+
+target_link_libraries(ro-screenshot-core PUBLIC
+    Qt6::Core
+    Qt6::Gui
+    Qt6::Quick
+    Qt6::DBus
+    Qt6::Multimedia
+    OpenSSL::Crypto
+)
+
 qt_add_executable(ro-screenshot
     src/main.cpp
-    ${RO_SCREENSHOT_SOURCES}
+    src/ui/ThemeIconProvider.hpp
 )
 
 # QML is compiled to bytecode only. Compiling it to C++ (AOT) links the binary to
@@ -268,33 +296,47 @@ qt_add_resources(ro-screenshot "i18n"
         i18n/ro-screenshot_tr.qm
         i18n/ro-screenshot_de.qm
         i18n/ro-screenshot_es.qm
-)
-
-target_include_directories(ro-screenshot PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/src
+        i18n/ro-screenshot_fr.qm
+        i18n/ro-screenshot_it.qm
+        i18n/ro-screenshot_pt_BR.qm
+        i18n/ro-screenshot_ru.qm
+        i18n/ro-screenshot_uk.qm
+        i18n/ro-screenshot_pl.qm
+        i18n/ro-screenshot_nl.qm
+        i18n/ro-screenshot_zh_CN.qm
+        i18n/ro-screenshot_ja.qm
+        i18n/ro-screenshot_ko.qm
 )
 
 # Packaging passes the release version (-DRO_SCREENSHOT_VERSION=X.Y.Z) so that
 # "ro-screenshot --version" always matches the RPM.
-set(RO_SCREENSHOT_VERSION "${PROJECT_VERSION}" CACHE STRING "Version reported by ro-screenshot --version")
-target_compile_definitions(ro-screenshot PRIVATE RO_SCREENSHOT_VERSION="${RO_SCREENSHOT_VERSION}")
+set(RO_SCREENSHOT_VERSION "" CACHE STRING "Version reported by ro-screenshot --version (defaults to PROJECT_VERSION)")
+if(NOT RO_SCREENSHOT_VERSION)
+    set(_ro_screenshot_version "${PROJECT_VERSION}")
+else()
+    set(_ro_screenshot_version "${RO_SCREENSHOT_VERSION}")
+endif()
+target_compile_definitions(ro-screenshot PRIVATE RO_SCREENSHOT_VERSION="${_ro_screenshot_version}")
 
 target_link_libraries(ro-screenshot PRIVATE
-    Qt6::Core
-    Qt6::Gui
-    Qt6::Quick
+    ro-screenshot-core
     Qt6::QuickControls2
     Qt6::Svg
     Qt6::Qml
-    Qt6::DBus
-    Qt6::Multimedia
 )
 
-# Desktop & AppStream metadata installation
+# Desktop, D-Bus & AppStream metadata installation
 include(GNUInstallDirs)
+configure_file(
+    data/org.ro_asd.ScreenShot.service
+    ${CMAKE_CURRENT_BINARY_DIR}/data/org.ro_asd.ScreenShot.service
+    @ONLY
+)
 install(TARGETS ro-screenshot DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES data/org.ro_asd.ro_screenshot.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(FILES data/org.ro_asd.ro_screenshot.metainfo.xml DESTINATION ${CMAKE_INSTALL_DATADIR}/metainfo)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/data/org.ro_asd.ScreenShot.service
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/dbus-1/services)
 install(FILES src/ui/assets/logo.svg
     DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps
     RENAME org.ro_asd.ro_screenshot.svg)

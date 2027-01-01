@@ -16,6 +16,7 @@ BuildRequires:  qt6-qtbase-devel
 BuildRequires:  qt6-qtdeclarative-devel
 BuildRequires:  qt6-qtmultimedia-devel
 BuildRequires:  qt6-qtsvg-devel
+BuildRequires:  openssl-devel >= 3.0
 BuildRequires:  desktop-file-utils
 BuildRequires:  appstream
 # %%check: the test suite runs headless; WebP export needs the image format plugins.
@@ -28,6 +29,7 @@ BuildRequires:  dbus-daemon
 Requires:       qt6-qtdeclarative%{?_isa}
 Requires:       qt6-qtsvg%{?_isa}
 Requires:       qt6-qtmultimedia%{?_isa}
+Requires:       qt6-qtwayland%{?_isa}
 # WebP and other export formats.
 Requires:       qt6-qtimageformats%{?_isa}
 Requires:       hicolor-icon-theme
@@ -68,17 +70,14 @@ test "$(QT_QPA_PLATFORM=offscreen %{buildroot}%{_bindir}/ro-screenshot --version
 export HOME="$PWD/check-home" XDG_DATA_HOME="$PWD/check-home/.local/share" \
        XDG_RUNTIME_DIR="$PWD/check-runtime" TMPDIR="$PWD/check-tmp" QT_QPA_PLATFORM=offscreen
 mkdir -p -m 700 "$XDG_DATA_HOME/Trash/files" "$XDG_DATA_HOME/Trash/info" "$XDG_RUNTIME_DIR" "$TMPDIR"
-# Root ignores directory permissions, so the "not writable" case cannot fail as root
-# (rpmbuild in CI containers). The build job of ci.yml runs that test as a normal user.
-skip=
-if [ "$(id -u)" = 0 ]; then skip="-E ^test_safe_image_io$"; fi
-ctest --test-dir %{__cmake_builddir} --output-on-failure --timeout 300 $skip
+ctest --test-dir %{__cmake_builddir} --output-on-failure --timeout 300
 
 %files
 %license LICENSE
 %doc README.md CHANGELOG.md
 %{_bindir}/ro-screenshot
 %{_datadir}/applications/org.ro_asd.ro_screenshot.desktop
+%{_datadir}/dbus-1/services/org.ro_asd.ScreenShot.service
 %{_datadir}/icons/hicolor/scalable/apps/org.ro_asd.ro_screenshot.svg
 %{_metainfodir}/org.ro_asd.ro_screenshot.metainfo.xml
 

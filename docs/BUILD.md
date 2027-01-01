@@ -12,7 +12,11 @@ This document provides instructions for compiling, testing, and developing **Ro-
 - **Qt Framework:** Qt 6.5+ (Qt 6.11 recommended) with modules:
   - `qt6-qtbase-devel` (Core, Gui, DBus, Test)
   - `qt6-qtdeclarative-devel` (Quick, Qml)
+  - `qt6-qtmultimedia-devel` (Multimedia)
+  - `qt6-qtsvg-devel` (Svg)
   - `qt6-qtwayland-devel` (Wayland client integration)
+- **Cryptography:** `openssl-devel` (OpenSSL 3.0+ Crypto)
+- **Testing & Metadata Tools:** `dbus-daemon`, `python3`, `appstream`, `desktop-file-utils`
 - **Wayland portal runtime:**
   - `xdg-desktop-portal`
   - `xdg-desktop-portal-kde` on KDE Plasma (or the matching portal backend for
@@ -24,14 +28,19 @@ sudo dnf install -y \
     gcc-c++ \
     cmake \
     ninja-build \
+    python3 \
     qt6-qtbase-devel \
     qt6-qtdeclarative-devel \
+    qt6-qtmultimedia-devel \
     qt6-qtsvg-devel \
     qt6-qtimageformats \
     qt6-qtwayland-devel \
+    openssl-devel \
+    dbus-daemon \
     xdg-desktop-portal \
     xdg-desktop-portal-kde \
     desktop-file-utils \
+    appstream \
     clang-tools-extra
 ```
 
@@ -71,7 +80,7 @@ ctest --test-dir build --output-on-failure
 
 Expected output:
 ```
-100% tests passed, 0 tests failed out of 11
+100% tests passed, 0 tests failed out of 12
 ```
 
 ---
