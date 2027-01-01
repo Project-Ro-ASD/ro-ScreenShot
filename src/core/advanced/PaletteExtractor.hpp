@@ -2,8 +2,6 @@
 
 #include <QColor>
 #include <QImage>
-#include <QJsonArray>
-#include <QJsonObject>
 #include <QObject>
 #include <QString>
 #include <QVector>

@@ -2,8 +2,6 @@
 
 #include "core/advanced/OcrEngine.hpp"
 #include <QMap>
-#include <QNetworkAccessManager>
-#include <QNetworkReply>
 #include <QObject>
 #include <QString>
 #include <QVector>
@@ -11,6 +9,14 @@
 namespace ro_screenshot {
 
 struct TranslatedBlock {
+  Q_GADGET
+  Q_PROPERTY(QString originalText MEMBER originalText)
+  Q_PROPERTY(QString translatedText MEMBER translatedText)
+  Q_PROPERTY(QRect boundingBox MEMBER boundingBox)
+  Q_PROPERTY(QString sourceLang MEMBER sourceLang)
+  Q_PROPERTY(QString targetLang MEMBER targetLang)
+
+public:
   QString originalText;
   QString translatedText;
   QRect boundingBox;

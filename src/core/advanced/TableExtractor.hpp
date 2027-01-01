@@ -1,10 +1,9 @@
 #pragma once
 
 #include "core/advanced/OcrEngine.hpp"
-#include <QJsonArray>
-#include <QJsonObject>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QVector>
 
 namespace ro_screenshot {

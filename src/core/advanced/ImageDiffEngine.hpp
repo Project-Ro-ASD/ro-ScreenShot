@@ -10,8 +10,8 @@ namespace ro_screenshot {
 struct DiffResult {
   QImage diffImage;
   QImage sideBySideImage;
-  int differentPixels{0};
-  int totalPixels{0};
+  qint64 differentPixels{0};
+  qint64 totalPixels{0};
   double differencePercent{0.0};
   double similarityPercent{100.0};
   bool dimensionsMatch{true};

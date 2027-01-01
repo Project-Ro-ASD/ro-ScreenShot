@@ -1,4 +1,6 @@
 #include "LiveTranslator.hpp"
+#include <QRegularExpression>
+#include <algorithm>
 
 namespace ro_screenshot {
 
@@ -49,13 +51,26 @@ QString LiveTranslator::translateText(const QString &text,
   if (!lookup.isEmpty())
     return lookup;
 
-  // Fallback direct word substitutions
-  QString result = text;
+  // Fallback word-boundary substitutions, longest phrases first
+  QStringList keys;
+  keys.reserve(m_phrasebook.size());
   for (auto it = m_phrasebook.constBegin(); it != m_phrasebook.constEnd();
        ++it) {
     if (it.value().contains(targetLang)) {
-      result.replace(it.key(), it.value()[targetLang], Qt::CaseInsensitive);
+      keys.append(it.key());
     }
+  }
+  std::sort(keys.begin(), keys.end(), [](const QString &a, const QString &b) {
+    return a.size() > b.size();
+  });
+
+  QString result = text;
+  for (const QString &phrase : keys) {
+    const QRegularExpression re(
+        QStringLiteral(R"(\b%1\b)").arg(QRegularExpression::escape(phrase)),
+        QRegularExpression::CaseInsensitiveOption |
+            QRegularExpression::UseUnicodePropertiesOption);
+    result.replace(re, m_phrasebook.value(phrase).value(targetLang));
   }
   return result;
 }

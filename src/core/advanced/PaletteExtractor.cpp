@@ -4,7 +4,6 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <algorithm>
-#include <cmath>
 
 namespace ro_screenshot {
 
@@ -44,19 +43,21 @@ static const TailwindRef kTailwindPalette[] = {
 PaletteExtractor::PaletteExtractor(QObject *parent) : QObject(parent) {}
 
 QString PaletteExtractor::matchTailwindColor(const QColor &color) {
-  double minDistance = 1e9;
-  QString bestName = QStringLiteral("slate-500");
+  double minDistance = 1e18;
+  QString bestName = QStringLiteral("bg-slate-500");
 
-  int cr = color.red();
-  int cg = color.green();
-  int cb = color.blue();
+  const double cr = static_cast<double>(color.red());
+  const double cg = static_cast<double>(color.green());
+  const double cb = static_cast<double>(color.blue());
 
   for (const auto &ref : kTailwindPalette) {
-    // Weighted Euclidean distance (perceptual approximation)
-    double dr = (cr - ref.r) * 0.30;
-    double dg = (cg - ref.g) * 0.59;
-    double db = (cb - ref.b) * 0.11;
-    double dist = (dr * dr) + (dg * dg) + (db * db);
+    // Redmean perceptual color distance
+    const double rMean = (cr + static_cast<double>(ref.r)) * 0.5;
+    const double dr = cr - static_cast<double>(ref.r);
+    const double dg = cg - static_cast<double>(ref.g);
+    const double db = cb - static_cast<double>(ref.b);
+    const double dist = (2.0 + rMean / 256.0) * dr * dr + 4.0 * dg * dg +
+                        (2.0 + (255.0 - rMean) / 256.0) * db * db;
 
     if (dist < minDistance) {
       minDistance = dist;
@@ -68,7 +69,7 @@ QString PaletteExtractor::matchTailwindColor(const QColor &color) {
 
 QVector<PaletteColor> PaletteExtractor::extract(const QImage &image,
                                                 int maxColors) {
-  if (image.isNull())
+  if (image.isNull() || maxColors <= 0)
     return {};
 
   // Downsample image for performance
@@ -79,22 +80,21 @@ QVector<PaletteColor> PaletteExtractor::extract(const QImage &image,
     thumb = thumb.convertToFormat(QImage::Format_ARGB32);
   }
 
-  // Quantize colors into 4-bit buckets (4096 bins)
+  // Quantize colors into 5-bit per channel buckets
   QHash<quint32, int> histogram;
   int totalPixels = 0;
 
   for (int y = 0; y < thumb.height(); ++y) {
     const QRgb *line = reinterpret_cast<const QRgb *>(thumb.constScanLine(y));
     for (int x = 0; x < thumb.width(); ++x) {
-      QRgb p = line[x];
+      const QRgb p = line[x];
       if (qAlpha(p) < 50)
         continue; // Skip transparent
       // Quantize to 5 bits per channel
-      int r = (qRed(p) >> 3) << 3;
-      int g = (qGreen(p) >> 3) << 3;
-      int b = (qBlue(p) >> 3) << 3;
-      quint32 key = (static_cast<quint32>(r) << 16) |
-                    (static_cast<quint32>(g) << 8) | static_cast<quint32>(b);
+      const quint32 r = static_cast<quint32>((qRed(p) >> 3) << 3);
+      const quint32 g = static_cast<quint32>((qGreen(p) >> 3) << 3);
+      const quint32 b = static_cast<quint32>((qBlue(p) >> 3) << 3);
+      const quint32 key = (r << 16U) | (g << 8U) | b;
       histogram[key]++;
       totalPixels++;
     }
@@ -117,38 +117,39 @@ QVector<PaletteColor> PaletteExtractor::extract(const QImage &image,
             [](const Bin &a, const Bin &b) { return a.count > b.count; });
 
   QVector<PaletteColor> result;
+  const qsizetype maxCount = static_cast<qsizetype>(maxColors);
   for (const auto &b : bins) {
-    if (result.size() >= maxColors)
+    if (result.size() >= maxCount)
       break;
 
-    int r = (b.key >> 16) & 0xFF;
-    int g = (b.key >> 8) & 0xFF;
-    int blue = b.key & 0xFF;
-    QColor col(r, g, blue);
+    const int r = std::min(255, static_cast<int>((b.key >> 16U) & 0xFFU) + 4);
+    const int g = std::min(255, static_cast<int>((b.key >> 8U) & 0xFFU) + 4);
+    const int blue = std::min(255, static_cast<int>(b.key & 0xFFU) + 4);
+    const QColor col(r, g, blue);
 
     // Check minimum visual distance from existing selected colors to avoid
     // near-duplicates
     bool tooClose = false;
     for (const auto &existing : result) {
-      int dr = existing.color.red() - r;
-      int dg = existing.color.green() - g;
-      int db = existing.color.blue() - blue;
+      const int dr = existing.color.red() - r;
+      const int dg = existing.color.green() - g;
+      const int db = existing.color.blue() - blue;
       if ((dr * dr + dg * dg + db * db) < 1200) {
         tooClose = true;
         break;
       }
     }
-    if (tooClose && result.size() > 0)
+    if (tooClose && !result.isEmpty())
       continue;
 
     PaletteColor pc;
     pc.color = col;
     pc.hex = col.name().toUpper();
-    pc.rgb = QString("rgb(%1, %2, %3)").arg(r).arg(g).arg(blue);
-    pc.hsl = QString("hsl(%1, %2%, %3%)")
+    pc.rgb = QStringLiteral("rgb(%1, %2, %3)").arg(r).arg(g).arg(blue);
+    pc.hsl = QStringLiteral("hsl(%1, %2%, %3%)")
                  .arg(std::max(0, col.hslHue()))
-                 .arg(static_cast<int>(col.hslSaturationF() * 100))
-                 .arg(static_cast<int>(col.lightnessF() * 100));
+                 .arg(qRound(col.hslSaturationF() * 100.0))
+                 .arg(qRound(col.lightnessF() * 100.0));
     pc.tailwindClass = matchTailwindColor(col);
     pc.tailwindName = pc.tailwindClass.mid(3); // strip "bg-"
     pc.pixelCount = b.count;

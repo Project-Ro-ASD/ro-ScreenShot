@@ -1,5 +1,5 @@
 #include "PerceptualHashEngine.hpp"
-#include <cmath>
+#include <bit>
 
 namespace ro_screenshot {
 
@@ -65,13 +65,15 @@ quint64 PerceptualHashEngine::computeAHash(const QImage &image) {
 
 int PerceptualHashEngine::hammingDistance(quint64 hash1, quint64 hash2) {
   quint64 x = hash1 ^ hash2;
-#if defined(__GNUC__) || defined(__clang__)
+#if defined(__cpp_lib_bitops)
+  return std::popcount(x);
+#elif defined(__GNUC__) || defined(__clang__)
   return __builtin_popcountll(x);
 #else
   int count = 0;
-  while (x > 0) {
-    count += (x & 1);
-    x >>= 1;
+  while (x > 0U) {
+    count += static_cast<int>(x & 1ULL);
+    x >>= 1U;
   }
   return count;
 #endif
@@ -91,9 +93,8 @@ QString PerceptualHashEngine::hashToHex(quint64 hash) {
   return QString("%1").arg(hash, 16, 16, QChar('0')).toUpper();
 }
 
-quint64 PerceptualHashEngine::hexToHash(const QString &hex) {
-  bool ok = false;
-  return hex.toULongLong(&ok, 16);
+quint64 PerceptualHashEngine::hexToHash(const QString &hex, bool *ok) {
+  return hex.toULongLong(ok, 16);
 }
 
 } // namespace ro_screenshot

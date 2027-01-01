@@ -30,7 +30,7 @@ public:
                             int maxHammingDistance = 8);
 
   static QString hashToHex(quint64 hash);
-  static quint64 hexToHash(const QString &hex);
+  static quint64 hexToHash(const QString &hex, bool *ok = nullptr);
 };
 
 } // namespace ro_screenshot

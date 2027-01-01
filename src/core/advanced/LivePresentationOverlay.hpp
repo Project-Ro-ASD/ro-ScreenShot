@@ -5,6 +5,8 @@
 #include <QObject>
 #include <QPointF>
 #include <QString>
+#include <QTimer>
+#include <QVariantList>
 #include <QVector>
 
 namespace ro_screenshot {
@@ -33,6 +35,8 @@ class LivePresentationOverlay : public QObject {
                  setKeystrokeOverlayActive NOTIFY keystrokeOverlayActiveChanged)
   Q_PROPERTY(QString currentKeystroke READ currentKeystroke NOTIFY
                  currentKeystrokeChanged)
+  Q_PROPERTY(QVariantList laserTrail READ laserTrail NOTIFY presentationUpdated)
+  Q_PROPERTY(QVariantList keystrokes READ keystrokes NOTIFY presentationUpdated)
 
 public:
   explicit LivePresentationOverlay(QObject *parent = nullptr);
@@ -45,6 +49,8 @@ public:
   void setKeystrokeOverlayActive(bool active);
 
   QString currentKeystroke() const;
+  QVariantList laserTrail() const;
+  QVariantList keystrokes() const;
 
   Q_INVOKABLE void addLaserPoint(qreal x, qreal y);
   Q_INVOKABLE void recordKeystroke(const QString &keyCombo);
@@ -58,11 +64,14 @@ signals:
   void presentationUpdated();
 
 private:
+  bool pruneExpiredInternal(qint64 maxAgeMs);
+
   bool m_laserActive{false};
   bool m_keystrokeActive{true};
   QString m_currentKeystroke;
   QVector<LaserPoint> m_laserTrail;
   QVector<KeystrokeBadge> m_keystrokes;
+  QTimer m_pruneTimer;
 };
 
 } // namespace ro_screenshot

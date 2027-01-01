@@ -1,24 +1,90 @@
 #include "AccessibilityAnalyzer.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 
 namespace ro_screenshot {
+
+namespace {
+
+constexpr std::size_t kLinearToSrgbLutSize = 4096;
+
+const std::array<double, 256> &srgbToLinearTable() {
+  static const std::array<double, 256> srgbToLinear = []() {
+    std::array<double, 256> table{};
+    for (std::size_t i = 0; i < table.size(); ++i) {
+      const double c = static_cast<double>(i) / 255.0;
+      table[i] =
+          (c <= 0.04045) ? (c / 12.92) : std::pow((c + 0.055) / 1.055, 2.4);
+    }
+    return table;
+  }();
+  return srgbToLinear;
+}
+
+const std::array<std::uint8_t, kLinearToSrgbLutSize> &linearToSrgbTable() {
+  static const std::array<std::uint8_t, kLinearToSrgbLutSize> linearToSrgb =
+      []() {
+        std::array<std::uint8_t, kLinearToSrgbLutSize> table{};
+        constexpr double maxIdx = static_cast<double>(kLinearToSrgbLutSize - 1);
+        for (std::size_t i = 0; i < table.size(); ++i) {
+          const double c = static_cast<double>(i) / maxIdx;
+          const double srgb = (c <= 0.0031308)
+                                  ? (c * 12.92)
+                                  : (1.055 * std::pow(c, 1.0 / 2.4) - 0.055);
+          table[i] = static_cast<std::uint8_t>(
+              std::clamp(std::lround(srgb * 255.0), 0L, 255L));
+        }
+        return table;
+      }();
+  return linearToSrgb;
+}
+
+inline int
+linearToSrgbByte(double linear,
+                 const std::array<std::uint8_t, kLinearToSrgbLutSize> &lut) {
+  const double clamped = std::clamp(linear, 0.0, 1.0);
+  const auto idx = static_cast<std::size_t>(
+      clamped * static_cast<double>(kLinearToSrgbLutSize - 1) + 0.5);
+  return static_cast<int>(lut[idx]);
+}
+
+double srgbToLinearExact(double c) {
+  c = std::clamp(c, 0.0, 1.0);
+  if (c <= 0.04045) {
+    return c / 12.92;
+  }
+  return std::pow((c + 0.055) / 1.055, 2.4);
+}
+
+std::array<double, 9> cvdMatrix(ColorBlindnessType type) {
+  switch (type) {
+  case ColorBlindnessType::Protanopia: // Red-blind
+    return {0.56667, 0.43333, 0.0,     0.55833, 0.44167,
+            0.0,     0.0,     0.24167, 0.75833};
+  case ColorBlindnessType::Deuteranopia: // Green-blind
+    return {0.625, 0.375, 0.0, 0.70, 0.30, 0.0, 0.0, 0.30, 0.70};
+  case ColorBlindnessType::Tritanopia: // Blue-blind
+    return {0.95, 0.05, 0.0, 0.0, 0.43333, 0.56667, 0.0, 0.475, 0.525};
+  case ColorBlindnessType::Achromatopsia: // Monochromacy (linear luminance)
+    return {0.2126, 0.7152, 0.0722, 0.2126, 0.7152,
+            0.0722, 0.2126, 0.7152, 0.0722};
+  default:
+    return {1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0};
+  }
+}
+
+} // namespace
 
 AccessibilityAnalyzer::AccessibilityAnalyzer(QObject *parent)
     : QObject(parent) {}
 
 double AccessibilityAnalyzer::relativeLuminance(const QColor &c) {
-  auto channelLum = [](double val) {
-    val = val / 255.0;
-    if (val <= 0.04045) {
-      return val / 12.92;
-    }
-    return std::pow((val + 0.055) / 1.055, 2.4);
-  };
-
-  double r = channelLum(c.redF() * 255.0);
-  double g = channelLum(c.greenF() * 255.0);
-  double b = channelLum(c.blueF() * 255.0);
+  const double r = srgbToLinearExact(static_cast<double>(c.redF()));
+  const double g = srgbToLinearExact(static_cast<double>(c.greenF()));
+  const double b = srgbToLinearExact(static_cast<double>(c.blueF()));
 
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
@@ -29,7 +95,22 @@ WcagContrastResult AccessibilityAnalyzer::evaluateContrast(const QColor &fg,
   res.foreground = fg;
   res.background = bg;
 
-  double l1 = relativeLuminance(fg);
+  // Alpha-composite translucent foreground over background
+  QColor effectiveFg = fg;
+  const double alpha = std::clamp(static_cast<double>(fg.alphaF()), 0.0, 1.0);
+  if (alpha < 1.0) {
+    const double invAlpha = 1.0 - alpha;
+    effectiveFg = QColor::fromRgbF(
+        static_cast<float>(static_cast<double>(fg.redF()) * alpha +
+                           static_cast<double>(bg.redF()) * invAlpha),
+        static_cast<float>(static_cast<double>(fg.greenF()) * alpha +
+                           static_cast<double>(bg.greenF()) * invAlpha),
+        static_cast<float>(static_cast<double>(fg.blueF()) * alpha +
+                           static_cast<double>(bg.blueF()) * invAlpha),
+        1.0f);
+  }
+
+  double l1 = relativeLuminance(effectiveFg);
   double l2 = relativeLuminance(bg);
 
   if (l1 < l2)
@@ -59,43 +140,24 @@ QColor AccessibilityAnalyzer::simulateColor(const QColor &c,
   if (type == ColorBlindnessType::None)
     return c;
 
-  double r = c.redF();
-  double g = c.greenF();
-  double b = c.blueF();
-  double nr = r, ng = g, nb = b;
+  const auto &toLinear = srgbToLinearTable();
+  const auto &toSrgb = linearToSrgbTable();
+  const auto m = cvdMatrix(type);
 
-  switch (type) {
-  case ColorBlindnessType::Protanopia: // Red-blind
-    nr = 0.56667 * r + 0.43333 * g + 0.0 * b;
-    ng = 0.55833 * r + 0.44167 * g + 0.0 * b;
-    nb = 0.0 * r + 0.24167 * g + 0.75833 * b;
-    break;
-  case ColorBlindnessType::Deuteranopia: // Green-blind
-    nr = 0.625 * r + 0.375 * g + 0.0 * b;
-    ng = 0.70 * r + 0.30 * g + 0.0 * b;
-    nb = 0.0 * r + 0.30 * g + 0.70 * b;
-    break;
-  case ColorBlindnessType::Tritanopia: // Blue-blind
-    nr = 0.95 * r + 0.05 * g + 0.0 * b;
-    ng = 0.0 * r + 0.43333 * g + 0.56667 * b;
-    nb = 0.0 * r + 0.475 * g + 0.525 * b;
-    break;
-  case ColorBlindnessType::Achromatopsia: // Monochromacy
-    nr = 0.299 * r + 0.587 * g + 0.114 * b;
-    ng = nr;
-    nb = nr;
-    break;
-  default:
-    break;
-  }
+  // Linearize sRGB via 256-entry LUT before applying CVD simulation matrices
+  const double r =
+      toLinear[static_cast<std::size_t>(std::clamp(c.red(), 0, 255))];
+  const double g =
+      toLinear[static_cast<std::size_t>(std::clamp(c.green(), 0, 255))];
+  const double b =
+      toLinear[static_cast<std::size_t>(std::clamp(c.blue(), 0, 255))];
 
-  nr = std::clamp(nr, 0.0, 1.0);
-  ng = std::clamp(ng, 0.0, 1.0);
-  nb = std::clamp(nb, 0.0, 1.0);
+  const double nr = m[0] * r + m[1] * g + m[2] * b;
+  const double ng = m[3] * r + m[4] * g + m[5] * b;
+  const double nb = m[6] * r + m[7] * g + m[8] * b;
 
-  return QColor::fromRgbF(static_cast<float>(nr), static_cast<float>(ng),
-                          static_cast<float>(nb),
-                          static_cast<float>(c.alphaF()));
+  return QColor(linearToSrgbByte(nr, toSrgb), linearToSrgbByte(ng, toSrgb),
+                linearToSrgbByte(nb, toSrgb), c.alpha());
 }
 
 QImage AccessibilityAnalyzer::simulateColorBlindness(const QImage &source,
@@ -103,13 +165,26 @@ QImage AccessibilityAnalyzer::simulateColorBlindness(const QImage &source,
   if (source.isNull() || type == ColorBlindnessType::None)
     return source;
 
+  const auto &toLinear = srgbToLinearTable();
+  const auto &toSrgb = linearToSrgbTable();
+  const auto m = cvdMatrix(type);
+
   QImage sim = source.convertToFormat(QImage::Format_ARGB32);
-  for (int y = 0; y < sim.height(); ++y) {
+  const int height = sim.height();
+  const int width = sim.width();
+  for (int y = 0; y < height; ++y) {
     QRgb *line = reinterpret_cast<QRgb *>(sim.scanLine(y));
-    for (int x = 0; x < sim.width(); ++x) {
-      QColor orig(line[x]);
-      QColor converted = simulateColor(orig, type);
-      line[x] = converted.rgba();
+    for (int x = 0; x < width; ++x) {
+      const QRgb px = line[x];
+      const double r = toLinear[static_cast<std::size_t>(qRed(px))];
+      const double g = toLinear[static_cast<std::size_t>(qGreen(px))];
+      const double b = toLinear[static_cast<std::size_t>(qBlue(px))];
+      const double nr = m[0] * r + m[1] * g + m[2] * b;
+      const double ng = m[3] * r + m[4] * g + m[5] * b;
+      const double nb = m[6] * r + m[7] * g + m[8] * b;
+      line[x] =
+          qRgba(linearToSrgbByte(nr, toSrgb), linearToSrgbByte(ng, toSrgb),
+                linearToSrgbByte(nb, toSrgb), qAlpha(px));
     }
   }
   return sim;

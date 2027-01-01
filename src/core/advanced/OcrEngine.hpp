@@ -4,6 +4,7 @@
 #include <QObject>
 #include <QRect>
 #include <QString>
+#include <QStringList>
 #include <QVector>
 
 namespace ro_screenshot {
@@ -20,6 +21,8 @@ struct OcrResult {
   QVector<OcrTextBlock> blocks;
   QString errorMessage;
   QString language;
+
+  bool isValid() const { return success && errorMessage.isEmpty(); }
 };
 
 class OcrEngine : public QObject {
@@ -36,6 +39,9 @@ public:
 
   OcrResult recognize(const QImage &image, const QString &language = QString());
   OcrResult recognizeRegion(const QImage &image, const QRect &region,
+                            const QString &language = QString());
+
+  static OcrResult parseTsv(const QString &tsvOutput,
                             const QString &language = QString());
 
 private:

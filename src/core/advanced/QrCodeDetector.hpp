@@ -53,6 +53,7 @@ public:
 
 private:
   QrScanResult scanWithZbar(const QImage &image);
+  QVector<QrScanResult> scanAllWithZbar(const QImage &image);
 };
 
 } // namespace ro_screenshot

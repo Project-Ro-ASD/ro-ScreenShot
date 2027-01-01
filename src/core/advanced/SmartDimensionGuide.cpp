@@ -1,6 +1,10 @@
 #include "SmartDimensionGuide.hpp"
+#include <QFont>
+#include <QFontMetrics>
 #include <QPainter>
-#include <cmath>
+#include <QPen>
+#include <algorithm>
+#include <cstdlib>
 
 namespace ro_screenshot {
 
@@ -48,14 +52,15 @@ SmartDimensionGuide::measureAgainstScreen(const QRect &element,
 QRect SmartDimensionGuide::detectElementBoundsAt(const QImage &image,
                                                  const QPoint &pos,
                                                  int tolerance) {
-  if (image.isNull() || !image.rect().contains(pos)) {
-    return QRect(pos, QSize(100, 100));
+  if (image.isNull() || !image.rect().contains(pos) || tolerance <= 0) {
+    return QRect();
   }
 
-  QRgb seed = image.pixel(pos);
-  int seedR = qRed(seed);
-  int seedG = qGreen(seed);
-  int seedB = qBlue(seed);
+  const int maxDiff = std::clamp(tolerance, 1, 256) * 3;
+  const QRgb seed = image.pixel(pos);
+  const int seedR = qRed(seed);
+  const int seedG = qGreen(seed);
+  const int seedB = qBlue(seed);
 
   auto colorDiff = [seedR, seedG, seedB](QRgb c) {
     return std::abs(qRed(c) - seedR) + std::abs(qGreen(c) - seedG) +
@@ -63,32 +68,31 @@ QRect SmartDimensionGuide::detectElementBoundsAt(const QImage &image,
   };
 
   int left = pos.x();
-  while (left > 0 &&
-         colorDiff(image.pixel(left - 1, pos.y())) < tolerance * 3) {
+  while (left > 0 && colorDiff(image.pixel(left - 1, pos.y())) < maxDiff) {
     left--;
   }
 
   int right = pos.x();
   while (right < image.width() - 1 &&
-         colorDiff(image.pixel(right + 1, pos.y())) < tolerance * 3) {
+         colorDiff(image.pixel(right + 1, pos.y())) < maxDiff) {
     right++;
   }
 
   int top = pos.y();
-  while (top > 0 && colorDiff(image.pixel(pos.x(), top - 1)) < tolerance * 3) {
+  while (top > 0 && colorDiff(image.pixel(pos.x(), top - 1)) < maxDiff) {
     top--;
   }
 
   int bottom = pos.y();
   while (bottom < image.height() - 1 &&
-         colorDiff(image.pixel(pos.x(), bottom + 1)) < tolerance * 3) {
+         colorDiff(image.pixel(pos.x(), bottom + 1)) < maxDiff) {
     bottom++;
   }
 
-  int w = right - left + 1;
-  int h = bottom - top + 1;
+  const int w = right - left + 1;
+  const int h = bottom - top + 1;
   if (w < 4 || h < 4) {
-    return QRect(pos.x() - 20, pos.y() - 20, 40, 40);
+    return QRect(pos.x() - 20, pos.y() - 20, 40, 40).intersected(image.rect());
   }
 
   return QRect(left, top, w, h);
@@ -100,8 +104,11 @@ QImage SmartDimensionGuide::renderGuideOverlay(const QImage &baseImage,
   if (baseImage.isNull())
     return {};
 
-  QImage overlay = baseImage.copy();
+  QImage overlay =
+      baseImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
   QPainter painter(&overlay);
+  if (!painter.isActive())
+    return overlay;
   painter.setRenderHint(QPainter::Antialiasing, true);
 
   DimensionMeasurement m = measureAgainstScreen(element, screenSize);

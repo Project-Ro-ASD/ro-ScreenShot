@@ -6,9 +6,32 @@
 #include <QRect>
 #include <QString>
 #include <QTimer>
+#include <QVariantMap>
 #include <QVector>
 
 namespace ro_screenshot {
+
+struct RecordingOptions {
+  Q_GADGET
+  Q_PROPERTY(bool recordMic MEMBER recordMic)
+  Q_PROPERTY(bool recordSystemAudio MEMBER recordSystemAudio)
+  Q_PROPERTY(bool cameraOverlay MEMBER cameraOverlay)
+  Q_PROPERTY(bool produceGif MEMBER produceGif)
+  Q_PROPERTY(int framerate MEMBER framerate)
+  Q_PROPERTY(int gifFramerate MEMBER gifFramerate)
+  Q_PROPERTY(QRect targetRegion MEMBER targetRegion)
+  Q_PROPERTY(QString outputPath MEMBER outputPath)
+
+public:
+  bool recordMic{false};
+  bool recordSystemAudio{false};
+  bool cameraOverlay{false};
+  bool produceGif{false};
+  int framerate{30};
+  int gifFramerate{15};
+  QRect targetRegion;
+  QString outputPath;
+};
 
 class ScreenRecorderEngine : public QObject {
   Q_OBJECT
@@ -17,16 +40,7 @@ public:
   enum class RecordingState { Idle, Recording, Paused, Encoding };
   Q_ENUM(RecordingState)
 
-  struct RecordingOptions {
-    bool recordMic{false};
-    bool recordSystemAudio{false};
-    bool cameraOverlay{false};
-    bool produceGif{false};
-    int framerate{30};
-    int gifFramerate{15};
-    QRect targetRegion;
-    QString outputPath;
-  };
+  using RecordingOptions = ro_screenshot::RecordingOptions;
 
   Q_PROPERTY(bool isRecording READ isRecording NOTIFY stateChanged)
   Q_PROPERTY(bool isPaused READ isPaused NOTIFY stateChanged)
@@ -63,6 +77,7 @@ public:
   void setWebcamPiPEnabled(bool enabled);
 
   Q_INVOKABLE bool startRecording(const RecordingOptions &options);
+  Q_INVOKABLE bool startRecordingWithOptions(const QVariantMap &options);
   Q_INVOKABLE bool startRegionGif(const QRect &region, int durationSec = 5,
                                   const QString &outputPath = QString());
   Q_INVOKABLE bool pauseRecording();
@@ -87,12 +102,19 @@ signals:
 private slots:
   void handleDurationTick();
   void handleAudioPulse();
+  void handleRecorderError(QProcess::ProcessError error);
+  void handleRecorderFinished(int exitCode, QProcess::ExitStatus exitStatus);
 
 private:
+  bool convertTempVideoToGif(const QString &tempVideoPath,
+                             const QString &gifPath, int fps) const;
+
   RecordingState m_state{RecordingState::Idle};
   RecordingOptions m_options;
+  QString m_tempVideoPath;
   QTimer *m_durationTimer{nullptr};
   QTimer *m_audioTimer{nullptr};
+  QTimer *m_gifDurationTimer{nullptr};
   int m_elapsedSeconds{0};
   double m_audioLevel{0.0};
   bool m_micEnabled{false};

@@ -1,7 +1,8 @@
 #include "ImageDiffEngine.hpp"
 #include <QPainter>
+#include <QPen>
 #include <algorithm>
-#include <cmath>
+#include <cstdlib>
 
 namespace ro_screenshot {
 
@@ -13,57 +14,69 @@ DiffResult ImageDiffEngine::compare(const QImage &imgA, const QImage &imgB,
   DiffResult result;
   if (imgA.isNull() || imgB.isNull()) {
     result.dimensionsMatch = false;
+    result.similarityPercent = 0.0;
     return result;
   }
 
-  int w = std::max(imgA.width(), imgB.width());
-  int h = std::max(imgA.height(), imgB.height());
+  const int threshold = std::max(0, colorThreshold);
+  const int w = std::max(imgA.width(), imgB.width());
+  const int h = std::max(imgA.height(), imgB.height());
 
   result.dimensionsMatch =
       (imgA.width() == imgB.width() && imgA.height() == imgB.height());
-  result.totalPixels = w * h;
+  result.totalPixels = static_cast<qint64>(w) * static_cast<qint64>(h);
 
-  QImage a = imgA.convertToFormat(QImage::Format_ARGB32);
-  QImage b = imgB.convertToFormat(QImage::Format_ARGB32);
+  const QImage a = imgA.convertToFormat(QImage::Format_ARGB32);
+  const QImage b = imgB.convertToFormat(QImage::Format_ARGB32);
 
   result.diffImage = QImage(w, h, QImage::Format_ARGB32);
   result.diffImage.fill(Qt::transparent);
 
-  int diffCount = 0;
+  const QRgb diffRgba = diffColor.rgba();
+  qint64 diffCount = 0;
 
   for (int y = 0; y < h; ++y) {
+    QRgb *dstLine = reinterpret_cast<QRgb *>(result.diffImage.scanLine(y));
+    const QRgb *lineA = (y < a.height())
+                            ? reinterpret_cast<const QRgb *>(a.constScanLine(y))
+                            : nullptr;
+    const QRgb *lineB = (y < b.height())
+                            ? reinterpret_cast<const QRgb *>(b.constScanLine(y))
+                            : nullptr;
+
     for (int x = 0; x < w; ++x) {
-      if (x >= a.width() || y >= a.height() || x >= b.width() ||
-          y >= b.height()) {
-        result.diffImage.setPixelColor(x, y, diffColor);
-        diffCount++;
+      if (!lineA || !lineB || x >= a.width() || x >= b.width()) {
+        dstLine[x] = diffRgba;
+        ++diffCount;
         continue;
       }
 
-      QRgb pxA = a.pixel(x, y);
-      QRgb pxB = b.pixel(x, y);
+      const QRgb pxA = lineA[x];
+      const QRgb pxB = lineB[x];
 
-      int dr = std::abs(qRed(pxA) - qRed(pxB));
-      int dg = std::abs(qGreen(pxA) - qGreen(pxB));
-      int db = std::abs(qBlue(pxA) - qBlue(pxB));
+      const int dr = std::abs(qRed(pxA) - qRed(pxB));
+      const int dg = std::abs(qGreen(pxA) - qGreen(pxB));
+      const int db = std::abs(qBlue(pxA) - qBlue(pxB));
+      const int da = std::abs(qAlpha(pxA) - qAlpha(pxB));
 
-      if (dr > colorThreshold || dg > colorThreshold || db > colorThreshold) {
-        // Highlight in diff color with red tint
-        result.diffImage.setPixelColor(x, y, diffColor);
-        diffCount++;
+      if (dr > threshold || dg > threshold || db > threshold ||
+          da > threshold) {
+        dstLine[x] = diffRgba;
+        ++diffCount;
       } else {
         // Dim unchanged pixel
-        QColor dim = QColor::fromRgb(pxA);
-        dim.setAlpha(60);
-        result.diffImage.setPixelColor(x, y, dim);
+        dstLine[x] = qRgba(qRed(pxA), qGreen(pxA), qBlue(pxA), 60);
       }
     }
   }
 
   result.differentPixels = diffCount;
-  result.differencePercent =
-      (static_cast<double>(diffCount) / result.totalPixels) * 100.0;
-  result.similarityPercent = 100.0 - result.differencePercent;
+  if (result.totalPixels > 0) {
+    result.differencePercent = (static_cast<double>(diffCount) /
+                                static_cast<double>(result.totalPixels)) *
+                               100.0;
+    result.similarityPercent = 100.0 - result.differencePercent;
+  }
 
   // Render side-by-side
   result.sideBySideImage = QImage(w * 2 + 10, h, QImage::Format_ARGB32);
@@ -91,6 +104,7 @@ QImage ImageDiffEngine::renderSplitView(const QImage &imgA, const QImage &imgB,
   int splitX = static_cast<int>(w * splitRatio);
 
   QImage output(w, h, QImage::Format_ARGB32);
+  output.fill(Qt::transparent);
   QPainter painter(&output);
 
   // Draw full Image B in background
