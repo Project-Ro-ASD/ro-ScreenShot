@@ -9,7 +9,10 @@ option(RO_REQUIRE_DBUS_TESTS
 find_program(DBUS_RUN_SESSION dbus-run-session)
 set(RO_PRIVATE_BUS "")
 if(DBUS_RUN_SESSION)
-    set(RO_PRIVATE_BUS ${DBUS_RUN_SESSION} --)
+    set(RO_PRIVATE_BUS
+        ${DBUS_RUN_SESSION}
+        --config-file=${CMAKE_CURRENT_SOURCE_DIR}/private-session.conf
+        --)
 elseif(RO_REQUIRE_DBUS_TESTS)
     message(FATAL_ERROR
         "RO_REQUIRE_DBUS_TESTS is ON, but dbus-run-session was not found. "
