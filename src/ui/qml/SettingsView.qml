@@ -282,7 +282,7 @@ Item {
                             verticalAlignment: Text.AlignVCenter
                         }
                         background: Rectangle {
-                            implicitWidth: Math.max(108, systemLangBtn.implicitWidth)
+                            implicitWidth: Math.max(108, systemLangBtn.contentItem.implicitWidth + 24)
                             implicitHeight: 30
                             color: systemLangBtn.checked ? colors.accent : (systemLangBtn.hovered ? colors.cardHover : colors.codeBg)
                             border.color: systemLangBtn.activeFocus ? (systemLangBtn.checked ? colors.text : colors.accent) : (systemLangBtn.checked ? "transparent" : colors.border)
