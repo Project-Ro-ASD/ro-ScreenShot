@@ -407,7 +407,9 @@ private slots:
     QCOMPARE(manager.displayNameForLanguage(QStringLiteral("es")),
              QStringLiteral("Español"));
     QCOMPARE(manager.displayNameForLanguage(QStringLiteral("fr")),
-             QStringLiteral("fr"));
+             QStringLiteral("Français"));
+    QCOMPARE(manager.displayNameForLanguage(QStringLiteral("xx")),
+             QStringLiteral("xx"));
 
     // Verify all supported language catalogs load cleanly without crashing
     for (const QString &code : supported) {
