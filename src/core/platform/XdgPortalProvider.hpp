@@ -46,6 +46,8 @@ private:
   QString m_pendingPortalRequestPath;
   QString m_parentWindowHandle;
   QDBusPendingCallWatcher *m_activeWatcher{nullptr};
+  QDBusPendingCallWatcher *m_propertiesWatcher{nullptr};
+  bool m_requestDispatched{false};
   QTimer *m_timeoutTimer{nullptr};
   int m_timeoutDurationMs{120000}; // 120s timeout
 };
