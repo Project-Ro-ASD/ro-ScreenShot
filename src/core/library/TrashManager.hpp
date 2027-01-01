@@ -1,15 +1,15 @@
 #pragma once
 
-#include <QClipboard>
+#include <QCoreApplication>
 #include <QDBusConnection>
-#include <QDBusInterface>
 #include <QDBusMessage>
+#include <QDBusPendingCall>
+#include <QDBusPendingCallWatcher>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QGuiApplication>
 #include <QList>
 #include <QMutex>
 #include <QMutexLocker>
@@ -38,19 +38,29 @@ public:
     QFileInfo fileInfo(filePath);
     QFileInfo rootInfo(allowedRoot);
 
-    QString fileCanonical = fileInfo.canonicalFilePath();
-    if (fileCanonical.isEmpty()) {
-      fileCanonical = fileInfo.absoluteFilePath();
-    }
     QString rootCanonical = rootInfo.canonicalFilePath();
     if (rootCanonical.isEmpty()) {
-      rootCanonical = rootInfo.absoluteFilePath();
+      rootCanonical = QDir::cleanPath(rootInfo.absoluteFilePath());
     }
-
-    // Ensure filePath is inside rootCanonical
     if (!rootCanonical.endsWith('/')) {
       rootCanonical += '/';
     }
+
+    QString fileCanonical = fileInfo.canonicalFilePath();
+    if (fileCanonical.isEmpty()) {
+      if (fileInfo.isSymLink()) {
+        return false;
+      }
+      const QString parentCanonical =
+          QFileInfo(fileInfo.absolutePath()).canonicalFilePath();
+      if (!parentCanonical.isEmpty()) {
+        fileCanonical =
+            QDir::cleanPath(parentCanonical + '/' + fileInfo.fileName());
+      } else {
+        fileCanonical = QDir::cleanPath(fileInfo.absoluteFilePath());
+      }
+    }
+
     return fileCanonical.startsWith(rootCanonical);
   }
 
@@ -119,19 +129,60 @@ public:
         }
         return false;
       }
-      record = m_undoStack.takeLast();
+      record = m_undoStack.last();
+    }
+
+    if (record.trashedPath.isEmpty() || !QFile::exists(record.trashedPath)) {
+      QMutexLocker locker(&m_mutex);
+      if (!m_undoStack.isEmpty() &&
+          m_undoStack.last().trashedPath == record.trashedPath &&
+          m_undoStack.last().originalPath == record.originalPath) {
+        m_undoStack.removeLast();
+      }
+      if (errorMsg) {
+        *errorMsg = "Dosya çöp kutusundan geri yüklenemedi.";
+      }
+      return false;
+    }
+
+    if (QFile::exists(record.originalPath)) {
+      if (errorMsg) {
+        *errorMsg = "Hedef konumda aynı isimde bir dosya zaten mevcut.";
+      }
+      return false;
     }
 
     // Attempt to restore
-    if (!record.trashedPath.isEmpty() && QFile::exists(record.trashedPath)) {
-      QFileInfo origInfo(record.originalPath);
-      QDir().mkpath(origInfo.absolutePath());
-      if (QFile::rename(record.trashedPath, record.originalPath)) {
-        if (restoredPath) {
-          *restoredPath = record.originalPath;
+    QFileInfo origInfo(record.originalPath);
+    QDir().mkpath(origInfo.absolutePath());
+    if (QFile::rename(record.trashedPath, record.originalPath)) {
+      const QFileInfo trashedInfo(record.trashedPath);
+      const QDir filesDir = trashedInfo.dir();
+      if (filesDir.dirName() == QStringLiteral("files")) {
+        QDir trashRoot = filesDir;
+        if (trashRoot.cdUp()) {
+          const QString trashInfoPath = trashRoot.filePath(
+              QStringLiteral("info/") + trashedInfo.fileName() +
+              QStringLiteral(".trashinfo"));
+          if (QFile::exists(trashInfoPath)) {
+            QFile::remove(trashInfoPath);
+          }
         }
-        return true;
       }
+
+      {
+        QMutexLocker locker(&m_mutex);
+        if (!m_undoStack.isEmpty() &&
+            m_undoStack.last().trashedPath == record.trashedPath &&
+            m_undoStack.last().originalPath == record.originalPath) {
+          m_undoStack.removeLast();
+        }
+      }
+
+      if (restoredPath) {
+        *restoredPath = record.originalPath;
+      }
+      return true;
     }
 
     if (errorMsg) {
@@ -172,13 +223,15 @@ public:
     }
 
     QString newName = newNameRaw.trimmed();
-    if (newName.isEmpty()) {
-      result["error"] = "Dosya adı boş olamaz.";
+    if (newName.isEmpty() || newName == QStringLiteral(".") ||
+        newName == QStringLiteral("..")) {
+      result["error"] = "Dosya adı geçersiz veya boş olamaz.";
       return result;
     }
 
-    // Disallow illegal characters
-    static const QRegularExpression illegalChars(R"([\/\?\<\>\\:\*\|"])");
+    // Disallow illegal and control characters
+    static const QRegularExpression illegalChars(
+        R"([\/\?\<\>\\:\*\|"\x00-\x1F\x7F])");
     if (newName.contains(illegalChars)) {
       result["error"] = "Dosya adı geçersiz karakterler içeremez.";
       return result;
@@ -198,6 +251,11 @@ public:
     }
 
     QString newPath = oldInfo.dir().filePath(newName);
+    if (!isPathSafe(newPath, allowedRoot)) {
+      result["error"] =
+          "Güvenlik hatası: Hedef dosya kitaplık sınırları dışında.";
+      return result;
+    }
     if (QFile::exists(newPath)) {
       result["error"] = "Bu isimde bir dosya zaten mevcut.";
       return result;
@@ -220,25 +278,34 @@ public:
       return;
     }
 
-    // Try org.freedesktop.FileManager1.ShowItems first
-    bool dbusSuccess = false;
+    // Try org.freedesktop.FileManager1.ShowItems asynchronously first
     if (QDBusConnection::sessionBus().isConnected()) {
       QDBusMessage msg = QDBusMessage::createMethodCall(
-          "org.freedesktop.FileManager1", "/org/freedesktop/FileManager1",
-          "org.freedesktop.FileManager1", "ShowItems");
+          QStringLiteral("org.freedesktop.FileManager1"),
+          QStringLiteral("/org/freedesktop/FileManager1"),
+          QStringLiteral("org.freedesktop.FileManager1"),
+          QStringLiteral("ShowItems"));
       QStringList uriList;
       uriList << QUrl::fromLocalFile(info.absoluteFilePath()).toString();
-      msg << uriList << QString("");
-      QDBusMessage reply = QDBusConnection::sessionBus().call(msg);
-      if (reply.type() != QDBusMessage::ErrorMessage) {
-        dbusSuccess = true;
+      msg << uriList << QString();
+      QDBusPendingCall pending = QDBusConnection::sessionBus().asyncCall(msg);
+      if (QObject *app = QCoreApplication::instance()) {
+        const QString parentDir = info.absolutePath();
+        auto *watcher = new QDBusPendingCallWatcher(pending, app);
+        QObject::connect(watcher, &QDBusPendingCallWatcher::finished, app,
+                         [parentDir](QDBusPendingCallWatcher *w) {
+                           if (w->isError()) {
+                             QDesktopServices::openUrl(
+                                 QUrl::fromLocalFile(parentDir));
+                           }
+                           w->deleteLater();
+                         });
+        return;
       }
     }
 
     // Fallback: open parent folder
-    if (!dbusSuccess) {
-      QDesktopServices::openUrl(QUrl::fromLocalFile(info.absolutePath()));
-    }
+    QDesktopServices::openUrl(QUrl::fromLocalFile(info.absolutePath()));
   }
 
 private:

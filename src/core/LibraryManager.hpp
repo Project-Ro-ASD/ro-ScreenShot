@@ -11,9 +11,12 @@
 #include <QList>
 #include <QMap>
 #include <QObject>
+#include <QRectF>
 #include <QSet>
+#include <QSize>
 #include <QString>
 #include <QThreadPool>
+#include <QTimer>
 #include <atomic>
 #include <memory>
 
@@ -152,6 +155,9 @@ public:
       const QString &targetDir = QString(),
       const QString &renamePattern = QString());
   Q_INVOKABLE QVariantMap findDuplicatesInLibrary(int tolerance = 6);
+  Q_INVOKABLE qint64 cleanDuplicatesInLibrary(int tolerance = 5,
+                                              bool moveToTrash = true);
+  Q_INVOKABLE QVariantMap sanitizeItemMetadata(int row);
   Q_INVOKABLE bool
   generatePdfReportFromSelected(const QString &outputPath,
                                 const QString &title = QString(),
@@ -165,11 +171,11 @@ public:
 
   // Rename & Cache
   Q_INVOKABLE QVariantMap renameItem(int row, const QString &newName);
-  Q_INVOKABLE QVariantMap exportAnnotatedImage(const QString &sourcePath,
-                                               const QString &overlayDataUrl,
-                                               qreal viewportX, qreal viewportY,
-                                               qreal viewportWidth,
-                                               qreal viewportHeight);
+  Q_INVOKABLE QVariantMap
+  exportAnnotatedImage(const QString &sourcePath, const QString &overlayDataUrl,
+                       qreal viewportX, qreal viewportY, qreal viewportWidth,
+                       qreal viewportHeight, const QSize &canvasSize = QSize(),
+                       const QRectF &normalizedCrop = QRectF());
   Q_INVOKABLE bool clearThumbnailCache();
   Q_INVOKABLE bool isPathInLibrary(const QString &path) const;
 
@@ -210,9 +216,13 @@ private:
   void updateWatchers(const QStringList &directories);
   void loadMetadata();
   void saveMetadata();
+  QStringList orderedSelectedPaths() const;
+  void setErrorMessage(const QString &message);
+  void clearErrorMessage();
 
   SettingsManager *m_settings{nullptr};
   QFileSystemWatcher m_watcher;
+  QTimer m_refreshDebounceTimer;
   std::shared_ptr<ThumbnailCache> m_cache;
   TrashManager m_trashManager;
 
@@ -241,6 +251,7 @@ private:
 
   uint64_t m_currentGeneration{0};
   std::shared_ptr<std::atomic<bool>> m_currentCancelFlag;
+  QThreadPool m_scanPool;
 };
 
 } // namespace ro_screenshot

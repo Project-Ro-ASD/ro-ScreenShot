@@ -3,7 +3,6 @@
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
-#include <QDirIterator>
 #include <QFileInfo>
 #include <QImage>
 #include <QImageReader>
@@ -67,7 +66,6 @@ public:
   QString getThumbnailPath(const QString &imagePath, qint64 fileSize = -1,
                            const QDateTime &mtime = QDateTime(),
                            bool deferPrune = false) {
-    QMutexLocker locker(&m_mutex);
     QFileInfo info(imagePath);
     QString canonicalPath = info.canonicalFilePath();
     if (canonicalPath.isEmpty()) {
@@ -82,14 +80,20 @@ public:
       modTime = info.lastModified();
     }
 
-    QString key = generateKey(canonicalPath, fileSize, modTime);
-    QString thumbPath = m_cacheDir + "/" + key + ".png";
+    QString cacheDirCopy;
+    {
+      QMutexLocker locker(&m_mutex);
+      cacheDirCopy = m_cacheDir;
+    }
+
+    const QString key = generateKey(canonicalPath, fileSize, modTime);
+    const QString thumbPath = cacheDirCopy + "/" + key + ".png";
 
     if (QFile::exists(thumbPath)) {
       return QUrl::fromLocalFile(thumbPath).toString();
     }
 
-    // Generate thumbnail safely
+    // Generate thumbnail safely outside the lock
     QImageReader reader(canonicalPath);
     reader.setAutoTransform(true);
     QSize origSize = reader.size();
@@ -97,12 +101,17 @@ public:
       return QString();
     }
 
-    QSize targetSize = origSize.scaled(320, 240, Qt::KeepAspectRatio);
+    QSize targetSize = origSize;
+    if (origSize.width() > 320 || origSize.height() > 240) {
+      targetSize = origSize.scaled(320, 240, Qt::KeepAspectRatio);
+    }
     reader.setScaledSize(targetSize);
     QImage thumb = reader.read();
     if (thumb.isNull()) {
       return QString();
     }
+
+    QDir().mkpath(cacheDirCopy);
 
     // Atomic write using QSaveFile
     QSaveFile saveFile(thumbPath);
@@ -113,6 +122,7 @@ public:
           // filesystem-wide cache walk until the scan completes, while
           // preserving immediate bounds for one-off thumbnail requests.
           if (!deferPrune) {
+            QMutexLocker locker(&m_mutex);
             pruneCacheIfNeeded();
           }
           return QUrl::fromLocalFile(thumbPath).toString();

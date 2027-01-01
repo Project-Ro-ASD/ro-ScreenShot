@@ -6,13 +6,18 @@
 #include "core/library/AnnotationCommands.hpp"
 #include "core/library/AnnotationTypes.hpp"
 #include <QColor>
+#include <QDir>
+#include <QFileInfo>
 #include <QImage>
 #include <QList>
 #include <QPainter>
 #include <QPainterPath>
 #include <QRectF>
+#include <QSaveFile>
+#include <QSet>
 #include <QString>
 #include <QUndoStack>
+#include <algorithm>
 #include <cmath>
 #include <functional>
 
@@ -118,7 +123,7 @@ public:
   void addRectangle(qreal x, qreal y, qreal w, qreal h, bool filled = false) {
     AnnotationItem item;
     item.type = ToolType::Rectangle;
-    item.rect = QRectF(x, y, w, h);
+    item.rect = QRectF(x, y, w, h).normalized();
     item.strokeColor = m_strokeColor;
     item.fillColor = filled ? QColor(m_strokeColor.red(), m_strokeColor.green(),
                                      m_strokeColor.blue(), 50)
@@ -130,7 +135,7 @@ public:
   void addEllipse(qreal x, qreal y, qreal w, qreal h, bool filled = false) {
     AnnotationItem item;
     item.type = ToolType::Ellipse;
-    item.rect = QRectF(x, y, w, h);
+    item.rect = QRectF(x, y, w, h).normalized();
     item.strokeColor = m_strokeColor;
     item.fillColor = filled ? QColor(m_strokeColor.red(), m_strokeColor.green(),
                                      m_strokeColor.blue(), 50)
@@ -182,7 +187,7 @@ public:
   void addBlur(qreal x, qreal y, qreal w, qreal h, int blurRadius = 12) {
     AnnotationItem item;
     item.type = ToolType::Blur;
-    item.rect = QRectF(x, y, w, h);
+    item.rect = QRectF(x, y, w, h).normalized();
     item.blurRadius = blurRadius;
     m_undoStack.push(new AddAnnotationCommand(this, item));
   }
@@ -191,9 +196,8 @@ public:
     AnnotationItem item;
     item.type = ToolType::StepMarker;
     item.points = {QPointF(x, y)};
-    item.stepNumber = m_nextStepNumber++;
+    item.stepNumber = m_nextStepNumber;
     item.strokeColor = m_strokeColor;
-    emitStepNumberChanged();
     m_undoStack.push(new AddAnnotationCommand(this, item));
   }
 
@@ -232,48 +236,73 @@ public:
                               const QVector<OcrTextBlock> &blocks) {
     auto matches = SensitiveDataDetector::detect(text);
     int added = 0;
+    QSet<qsizetype> blurredBlockIndices;
 
     for (const auto &m : matches) {
-      // Find matching OCR block bounds
-      bool blockMatched = false;
-      for (const auto &b : blocks) {
-        if (b.text.contains(m.matchedText) || m.matchedText.contains(b.text)) {
+      const QString matched = m.matchedText.trimmed();
+      if (matched.isEmpty()) {
+        continue;
+      }
+      // Find all matching OCR block bounds (multi-word secrets span blocks)
+      for (qsizetype i = 0; i < blocks.size(); ++i) {
+        if (blurredBlockIndices.contains(i)) {
+          continue;
+        }
+        const auto &b = blocks.at(i);
+        const QString blockText = b.text.trimmed();
+        if (blockText.isEmpty()) {
+          continue;
+        }
+        if (blockText.contains(matched) || matched.contains(blockText)) {
           addBlur(b.boundingBox.x() - 4, b.boundingBox.y() - 4,
                   b.boundingBox.width() + 8, b.boundingBox.height() + 8);
-          blockMatched = true;
+          blurredBlockIndices.insert(i);
           added++;
-          break;
         }
-      }
-      if (!blockMatched && !blocks.isEmpty()) {
-        // Fallback approximation
-        addBlur(blocks[0].boundingBox.x(), blocks[0].boundingBox.y(), 120, 30);
-        added++;
       }
     }
     return added;
   }
 
   void applyCrop(qreal x, qreal y, qreal w, qreal h) {
-    QRectF newCrop(x, y, w, h);
-    if (newCrop.isValid() && !newCrop.isEmpty()) {
+    if (m_baseImage.isNull()) {
+      return;
+    }
+    const QRectF bounds(m_baseImage.rect());
+    QRectF newCrop = QRectF(x, y, w, h).normalized().intersected(bounds);
+    if (newCrop.isValid() && !newCrop.isEmpty() && newCrop != m_cropRect) {
       m_undoStack.push(new CropCommand(this, newCrop));
     }
   }
 
   void deleteAnnotation(const QString &id) {
+    const bool exists = std::any_of(
+        m_items.cbegin(), m_items.cend(),
+        [&id](const AnnotationItem &item) { return item.id == id; });
+    if (!exists) {
+      return;
+    }
     m_undoStack.push(new DeleteAnnotationCommand(this, id));
   }
 
   void moveAnnotation(const QString &id, qreal dx, qreal dy) {
+    if (qFuzzyIsNull(dx) && qFuzzyIsNull(dy)) {
+      return;
+    }
+    const bool exists = std::any_of(
+        m_items.cbegin(), m_items.cend(),
+        [&id](const AnnotationItem &item) { return item.id == id; });
+    if (!exists) {
+      return;
+    }
     m_undoStack.push(new MoveAnnotationCommand(this, id, dx, dy));
   }
 
   void clearAll() {
-    while (m_undoStack.canUndo()) {
-      m_undoStack.undo();
-    }
+    m_undoStack.clear();
     m_items.clear();
+    m_cropRect = QRectF(0, 0, static_cast<qreal>(m_baseImage.width()),
+                        static_cast<qreal>(m_baseImage.height()));
     m_nextStepNumber = 1;
     emitItemsChanged();
     emitStepNumberChanged();
@@ -282,11 +311,16 @@ public:
   // Internal manipulation methods for Commands
   void internalAddItem(const AnnotationItem &item) {
     m_items.append(item);
+    if (item.type == ToolType::StepMarker &&
+        item.stepNumber >= m_nextStepNumber) {
+      m_nextStepNumber = item.stepNumber + 1;
+      emitStepNumberChanged();
+    }
     emitItemsChanged();
   }
 
   void internalRemoveItem(const QString &id) {
-    for (int i = 0; i < m_items.size(); ++i) {
+    for (qsizetype i = 0; i < m_items.size(); ++i) {
       if (m_items[i].id == id) {
         m_items.removeAt(i);
         emitItemsChanged();
@@ -295,8 +329,23 @@ public:
     }
   }
 
+  void internalTryDecrementStepNumber(int removedStepNumber) {
+    if (removedStepNumber > 0 && removedStepNumber == m_nextStepNumber - 1) {
+      const bool stillPresent =
+          std::any_of(m_items.cbegin(), m_items.cend(),
+                      [removedStepNumber](const AnnotationItem &it) {
+                        return it.type == ToolType::StepMarker &&
+                               it.stepNumber >= removedStepNumber;
+                      });
+      if (!stillPresent) {
+        m_nextStepNumber = std::max(1, removedStepNumber);
+        emitStepNumberChanged();
+      }
+    }
+  }
+
   void internalInsertItem(int index, const AnnotationItem &item) {
-    if (index >= 0 && index <= m_items.size()) {
+    if (index >= 0 && index <= static_cast<int>(m_items.size())) {
       m_items.insert(index, item);
     } else {
       m_items.append(item);
@@ -335,7 +384,16 @@ public:
 
     // 1. Crop base image
     QRect cropInt = m_cropRect.toRect().intersected(m_baseImage.rect());
+    if (cropInt.isEmpty()) {
+      return {};
+    }
     QImage cropped = m_baseImage.copy(cropInt);
+    if (cropped.isNull()) {
+      return {};
+    }
+    if (cropped.format() != QImage::Format_ARGB32) {
+      cropped = cropped.convertToFormat(QImage::Format_ARGB32);
+    }
 
     // 2. Apply blur/pixelate regions
     for (const auto &item : m_items) {
@@ -348,6 +406,12 @@ public:
         }
       }
     }
+
+    const bool hasLoupe = std::any_of(
+        m_items.cbegin(), m_items.cend(), [](const AnnotationItem &item) {
+          return item.type == ToolType::CalloutLoupe;
+        });
+    const QImage postBlurImage = hasLoupe ? cropped.copy() : QImage();
 
     // 3. Paint vector annotations
     QPainter painter(&cropped);
@@ -394,7 +458,7 @@ public:
         if (item.points.size() > 1) {
           QPainterPath path;
           path.moveTo(item.points[0] - offset);
-          for (int i = 1; i < item.points.size(); ++i) {
+          for (qsizetype i = 1; i < item.points.size(); ++i) {
             path.lineTo(item.points[i] - offset);
           }
           painter.setBrush(Qt::NoBrush);
@@ -412,7 +476,7 @@ public:
           painter.setBrush(Qt::NoBrush);
           QPainterPath path;
           path.moveTo(item.points[0] - offset);
-          for (int i = 1; i < item.points.size(); ++i) {
+          for (qsizetype i = 1; i < item.points.size(); ++i) {
             path.lineTo(item.points[i] - offset);
           }
           painter.drawPath(path);
@@ -479,28 +543,33 @@ public:
         break;
       }
       case ToolType::CalloutLoupe: {
-        if (!item.points.isEmpty()) {
+        if (!item.points.isEmpty() && !postBlurImage.isNull()) {
           QPointF center = item.points[0] - offset;
           qreal r = item.loupeRadius > 0 ? item.loupeRadius : 36.0;
           qreal zoom = item.loupeZoom > 1.0 ? item.loupeZoom : 2.0;
 
-          // Source area around center in uncropped coordinates
+          // Source area around center in post-blur cropped coordinates
           qreal srcW = (r * 2.0) / zoom;
           qreal srcH = (r * 2.0) / zoom;
-          QRectF srcRect(item.points[0].x() - srcW / 2.0,
-                         item.points[0].y() - srcH / 2.0, srcW, srcH);
-          QImage subImg =
-              m_baseImage.copy(srcRect.toRect())
-                  .scaled(static_cast<int>(r * 2), static_cast<int>(r * 2),
-                          Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+          QRectF srcRect(center.x() - srcW / 2.0, center.y() - srcH / 2.0, srcW,
+                         srcH);
+          const QRect srcInt =
+              srcRect.toAlignedRect().intersected(postBlurImage.rect());
+          const int targetDim =
+              std::max(1, static_cast<int>(std::round(r * 2.0)));
+          if (!srcInt.isEmpty()) {
+            QImage subImg = postBlurImage.copy(srcInt).scaled(
+                targetDim, targetDim, Qt::IgnoreAspectRatio,
+                Qt::SmoothTransformation);
 
-          painter.save();
-          QPainterPath clip;
-          clip.addEllipse(center, r, r);
-          painter.setClipPath(clip);
-          painter.drawImage(
-              QRectF(center.x() - r, center.y() - r, r * 2, r * 2), subImg);
-          painter.restore();
+            painter.save();
+            QPainterPath clip;
+            clip.addEllipse(center, r, r);
+            painter.setClipPath(clip);
+            painter.drawImage(
+                QRectF(center.x() - r, center.y() - r, r * 2, r * 2), subImg);
+            painter.restore();
+          }
 
           // Loupe ring
           painter.setPen(QPen(item.strokeColor,
@@ -527,11 +596,25 @@ public:
   }
 
   bool exportToFile(const QString &destPath, const QString &format = "PNG") {
+    if (destPath.trimmed().isEmpty()) {
+      return false;
+    }
     QImage rendered = renderFlattened();
     if (rendered.isNull()) {
       return false;
     }
-    return rendered.save(destPath, format.toLatin1().constData());
+    const QString fmt =
+        format.trimmed().isEmpty() ? QStringLiteral("PNG") : format.trimmed();
+    QDir().mkpath(QFileInfo(destPath).absolutePath());
+    QSaveFile out(destPath);
+    if (!out.open(QIODevice::WriteOnly)) {
+      return false;
+    }
+    if (!rendered.save(&out, fmt.toLatin1().constData())) {
+      out.cancelWriting();
+      return false;
+    }
+    return out.commit();
   }
 
 private:
@@ -653,6 +736,9 @@ inline void AddAnnotationCommand::redo() {
 inline void AddAnnotationCommand::undo() {
   if (m_engine) {
     m_engine->internalRemoveItem(m_item.id);
+    if (m_item.type == ToolType::StepMarker) {
+      m_engine->internalTryDecrementStepNumber(m_item.stepNumber);
+    }
   }
 }
 
@@ -661,10 +747,10 @@ inline DeleteAnnotationCommand::DeleteAnnotationCommand(
     : QUndoCommand(parent), m_engine(engine) {
   if (m_engine) {
     const auto &items = m_engine->items();
-    for (int i = 0; i < items.size(); ++i) {
+    for (qsizetype i = 0; i < items.size(); ++i) {
       if (items[i].id == id) {
         m_item = items[i];
-        m_index = i;
+        m_index = static_cast<int>(i);
         m_hasItem = true;
         break;
       }

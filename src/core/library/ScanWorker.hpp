@@ -4,7 +4,6 @@
 #include "core/library/ThumbnailCache.hpp"
 #include <QDateTime>
 #include <QDir>
-#include <QDirIterator>
 #include <QFileInfo>
 #include <QImageReader>
 #include <QList>
@@ -14,6 +13,8 @@
 #include <QSet>
 #include <QString>
 #include <QStringList>
+#include <QUrl>
+#include <algorithm>
 #include <atomic>
 #include <functional>
 #include <memory>
@@ -73,7 +74,11 @@ public:
     qint64 total = 0;
 
     QStringList nameFilters;
-    nameFilters << "*.png" << "*.jpg" << "*.jpeg" << "*.webp" << "*.bmp";
+    nameFilters << QStringLiteral("*.png") << QStringLiteral("*.PNG")
+                << QStringLiteral("*.jpg") << QStringLiteral("*.JPG")
+                << QStringLiteral("*.jpeg") << QStringLiteral("*.JPEG")
+                << QStringLiteral("*.webp") << QStringLiteral("*.WEBP")
+                << QStringLiteral("*.bmp") << QStringLiteral("*.BMP");
 
     // Recursive search with symlink loop protection
     scanDirectory(root, nameFilters, visitedDirs, result.discoveredDirectories,
@@ -151,8 +156,8 @@ private:
     }
 
     // Scan files in this directory
-    QFileInfoList fileEntries =
-        currentDir.entryInfoList(nameFilters, QDir::Files | QDir::Readable);
+    QFileInfoList fileEntries = currentDir.entryInfoList(
+        nameFilters, QDir::Files | QDir::Readable | QDir::NoSymLinks);
     for (const auto &info : fileEntries) {
       if (isCancelled()) {
         return;
