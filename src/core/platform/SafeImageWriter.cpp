@@ -17,14 +17,21 @@ SafeImageWriter::SafeImageWriter(QObject *parent) : QObject(parent) {}
 SafeImageWriter::~SafeImageWriter() { cleanupTempFiles(); }
 
 bool SafeImageWriter::isFormatSupported(const QString &format) const {
-  const QString upper = format.toUpper();
+  QString upper = format.toUpper();
+  if (upper == QStringLiteral("JPG")) {
+    upper = QStringLiteral("JPEG");
+  }
   const QList<QByteArray> supported = QImageWriter::supportedImageFormats();
   for (const QByteArray &fmt : supported) {
-    if (QString::fromLatin1(fmt).toUpper() == upper) {
+    QString supportedUpper = QString::fromLatin1(fmt).toUpper();
+    if (supportedUpper == QStringLiteral("JPG")) {
+      supportedUpper = QStringLiteral("JPEG");
+    }
+    if (supportedUpper == upper) {
       return true;
     }
   }
-  return upper == "PNG" || upper == "JPG" || upper == "JPEG" || upper == "WEBP";
+  return false;
 }
 
 bool SafeImageWriter::checkDirectoryWritable(const QString &targetDirectory,
@@ -215,6 +222,9 @@ QString SafeImageWriter::createTempFilePath(const QString &prefix,
     cacheBase = QDir::homePath() + "/.cache/ro-asd/ro-screenshot";
   }
   QDir().mkpath(cacheBase);
+  QFile::setPermissions(cacheBase, QFileDevice::ReadOwner |
+                                       QFileDevice::WriteOwner |
+                                       QFileDevice::ExeOwner);
 
   const QString uniqueId = QUuid::createUuid().toString(QUuid::Id128);
   const QString tempPath = cacheBase + "/" + prefix + "_" + uniqueId + suffix;
@@ -223,6 +233,7 @@ QString SafeImageWriter::createTempFilePath(const QString &prefix,
 }
 
 void SafeImageWriter::registerTempFile(const QString &filePath) {
+  QMutexLocker locker(&m_cacheMutex);
   if (!filePath.isEmpty() && !m_activeTempFiles.contains(filePath)) {
     m_activeTempFiles.append(filePath);
   }
@@ -232,16 +243,21 @@ void SafeImageWriter::cleanupFile(const QString &filePath) {
   if (!filePath.isEmpty() && QFile::exists(filePath)) {
     QFile::remove(filePath);
   }
+  QMutexLocker locker(&m_cacheMutex);
   m_activeTempFiles.removeAll(filePath);
 }
 
 void SafeImageWriter::cleanupTempFiles() {
-  for (const QString &path : m_activeTempFiles) {
+  QStringList tempFiles;
+  {
+    QMutexLocker locker(&m_cacheMutex);
+    tempFiles.swap(m_activeTempFiles);
+  }
+  for (const QString &path : tempFiles) {
     if (QFile::exists(path)) {
       QFile::remove(path);
     }
   }
-  m_activeTempFiles.clear();
 }
 
 void SafeImageWriter::setCachedImage(const QImage &image) {

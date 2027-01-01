@@ -33,6 +33,7 @@ private slots:
   void handleTimeout();
 
 private:
+  void stopCapture(bool emitCancelled);
   QString expectedPortalRequestPath(const QString &token) const;
   bool connectPortalResponse(const QString &path);
   void disconnectPortalResponse();

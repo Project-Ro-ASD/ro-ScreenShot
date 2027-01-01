@@ -2,6 +2,7 @@
 #include <QCursor>
 #include <QGuiApplication>
 #include <algorithm>
+#include <cmath>
 
 namespace ro_screenshot {
 
@@ -25,6 +26,9 @@ void ScreenGeometryManager::connectScreens() {
     connect(screen, &QScreen::physicalDotsPerInchChanged, this,
             &ScreenGeometryManager::screenTopologyChanged,
             Qt::UniqueConnection);
+    connect(screen, &QScreen::logicalDotsPerInchChanged, this,
+            &ScreenGeometryManager::screenTopologyChanged,
+            Qt::UniqueConnection);
   }
 }
 
@@ -34,6 +38,9 @@ void ScreenGeometryManager::handleScreenAdded(QScreen *screen) {
             &ScreenGeometryManager::handleGeometryChanged,
             Qt::UniqueConnection);
     connect(screen, &QScreen::physicalDotsPerInchChanged, this,
+            &ScreenGeometryManager::screenTopologyChanged,
+            Qt::UniqueConnection);
+    connect(screen, &QScreen::logicalDotsPerInchChanged, this,
             &ScreenGeometryManager::screenTopologyChanged,
             Qt::UniqueConnection);
   }
@@ -55,7 +62,7 @@ QRect ScreenGeometryManager::totalVirtualGeometry() const {
   }
 
   QRect total = screens.first()->geometry();
-  for (int i = 1; i < screens.size(); ++i) {
+  for (qsizetype i = 1; i < screens.size(); ++i) {
     total = total.united(screens.at(i)->geometry());
   }
   return total;
@@ -67,29 +74,14 @@ QRect ScreenGeometryManager::totalPhysicalGeometry() const {
     return {0, 0, 1920, 1080};
   }
 
-  const QRect virtualBounds = totalVirtualGeometry();
-  int minX = 0;
-  int minY = 0;
-  int maxX = 0;
-  int maxY = 0;
-
+  qreal maxDpr = 1.0;
   for (QScreen *screen : screens) {
-    const qreal dpr = screen->devicePixelRatio();
-    const QRect geom = screen->geometry();
-    const int px =
-        static_cast<int>(std::round((geom.x() - virtualBounds.x()) * dpr));
-    const int py =
-        static_cast<int>(std::round((geom.y() - virtualBounds.y()) * dpr));
-    const int pw = static_cast<int>(std::round(geom.width() * dpr));
-    const int ph = static_cast<int>(std::round(geom.height() * dpr));
-
-    minX = std::min(minX, px);
-    minY = std::min(minY, py);
-    maxX = std::max(maxX, px + pw);
-    maxY = std::max(maxY, py + ph);
+    maxDpr = std::max(maxDpr, screen->devicePixelRatio());
   }
 
-  return {minX, minY, maxX - minX, maxY - minY};
+  const QRect virtualBounds = totalVirtualGeometry();
+  return {0, 0, static_cast<int>(std::round(virtualBounds.width() * maxDpr)),
+          static_cast<int>(std::round(virtualBounds.height() * maxDpr))};
 }
 
 QSize ScreenGeometryManager::totalVirtualSize() const {
@@ -221,12 +213,15 @@ bool ScreenGeometryManager::isRegionValidInCurrentLayout(
     return false;
   }
 
-  const QSize currentSize = totalVirtualSize();
-  if (currentSize != savedDesktopSize) {
+  const QSize virtualSize = totalVirtualSize();
+  const QSize physicalSize = totalPhysicalGeometry().size();
+  const bool matchesVirtual = (savedDesktopSize == virtualSize);
+  const bool matchesPhysical = (savedDesktopSize == physicalSize);
+  if (!matchesVirtual && !matchesPhysical) {
     return false;
   }
 
-  const QRect bounds(0, 0, currentSize.width(), currentSize.height());
+  const QRect bounds(0, 0, savedDesktopSize.width(), savedDesktopSize.height());
   return bounds.contains(region);
 }
 

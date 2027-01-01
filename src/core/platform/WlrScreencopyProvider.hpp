@@ -11,7 +11,7 @@ class WlrScreencopyProvider : public IScreenshotProvider {
 
 public:
   explicit WlrScreencopyProvider(QObject *parent = nullptr);
-  ~WlrScreencopyProvider() override = default;
+  ~WlrScreencopyProvider() override;
 
   QString name() const override { return QStringLiteral("wlr-screencopy"); }
   bool isAvailable() const override;
@@ -19,8 +19,13 @@ public:
   void cancel() override;
 
   static CaptureErrorCode classifyGrimError(const QString &standardError);
+  static QRect parseHyprlandActiveWindow(const QByteArray &jsonData);
+  static QRect parseSwayFocusedWindow(const QByteArray &jsonData);
 
 private:
+  QRect queryActiveWindowGeometry() const;
+  void stopCapture(bool emitCancelled);
+
   QProcess *m_process{nullptr};
   QTimer *m_timeoutTimer{nullptr};
   bool m_isCapturing{false};

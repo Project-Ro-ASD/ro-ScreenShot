@@ -7,7 +7,6 @@
 #include <QDebug>
 #include <QFile>
 #include <QFileInfo>
-#include <QGuiApplication>
 #include <QUrl>
 #include <QUuid>
 
@@ -27,7 +26,7 @@ XdgPortalProvider::XdgPortalProvider(QObject *parent)
           &XdgPortalProvider::handleTimeout);
 }
 
-XdgPortalProvider::~XdgPortalProvider() { cancel(); }
+XdgPortalProvider::~XdgPortalProvider() { stopCapture(false); }
 
 bool XdgPortalProvider::isAvailable() const {
   if (!QDBusConnection::sessionBus().isConnected()) {
@@ -54,7 +53,7 @@ void XdgPortalProvider::setTimeoutDurationMs(int ms) {
 void XdgPortalProvider::capture(CaptureMode mode,
                                 const QVariantMap &userOptions) {
   if (m_isCapturing) {
-    cancel();
+    stopCapture(false);
   }
 
   QDBusInterface portal(
@@ -113,18 +112,18 @@ void XdgPortalProvider::capture(CaptureMode mode,
     m_timeoutTimer->start(m_timeoutDurationMs);
   }
 
-  QString parentWindow = m_parentWindowHandle;
-  if (parentWindow.isEmpty()) {
-    parentWindow = QString();
-  }
-
   m_activeWatcher = new QDBusPendingCallWatcher(
-      portal.asyncCall(QStringLiteral("Screenshot"), parentWindow, options),
+      portal.asyncCall(QStringLiteral("Screenshot"), m_parentWindowHandle,
+                       options),
       this);
 
   connect(
       m_activeWatcher, &QDBusPendingCallWatcher::finished, this,
       [this](QDBusPendingCallWatcher *watcher) {
+        if (watcher != m_activeWatcher) {
+          watcher->deleteLater();
+          return;
+        }
         QDBusPendingReply<QDBusObjectPath> reply = *watcher;
         cleanupPendingCall();
 
@@ -171,7 +170,9 @@ void XdgPortalProvider::capture(CaptureMode mode,
       });
 }
 
-void XdgPortalProvider::cancel() {
+void XdgPortalProvider::cancel() { stopCapture(true); }
+
+void XdgPortalProvider::stopCapture(bool emitCancelled) {
   if (!m_isCapturing) {
     return;
   }
@@ -189,12 +190,20 @@ void XdgPortalProvider::cancel() {
 
   disconnectPortalResponse();
   m_isCapturing = false;
-  emit captureCancelled();
+  if (emitCancelled) {
+    emit captureCancelled();
+  }
 }
 
 void XdgPortalProvider::handleTimeout() {
   if (!m_isCapturing) {
     return;
+  }
+  if (!m_pendingPortalRequestPath.isEmpty()) {
+    QDBusMessage msg = QDBusMessage::createMethodCall(
+        QString::fromLatin1(portalService), m_pendingPortalRequestPath,
+        QString::fromLatin1(requestInterface), QStringLiteral("Close"));
+    QDBusConnection::sessionBus().send(msg);
   }
   disconnectPortalResponse();
   cleanupPendingCall();
@@ -205,6 +214,7 @@ void XdgPortalProvider::handleTimeout() {
 
 void XdgPortalProvider::cleanupPendingCall() {
   if (m_activeWatcher) {
+    m_activeWatcher->disconnect(this);
     m_activeWatcher->deleteLater();
     m_activeWatcher = nullptr;
   }
@@ -213,6 +223,9 @@ void XdgPortalProvider::cleanupPendingCall() {
 QString
 XdgPortalProvider::expectedPortalRequestPath(const QString &token) const {
   QString sender = QDBusConnection::sessionBus().baseService();
+  if (sender.isEmpty()) {
+    return {};
+  }
   sender.remove(QLatin1Char(':'));
   sender.replace(QLatin1Char('.'), QLatin1Char('_'));
   return QStringLiteral("/org/freedesktop/portal/desktop/request/%1/%2")
@@ -240,6 +253,10 @@ void XdgPortalProvider::disconnectPortalResponse() {
 
 void XdgPortalProvider::handlePortalResponse(uint response,
                                              const QVariantMap &results) {
+  if (!m_isCapturing) {
+    return;
+  }
+
   m_timeoutTimer->stop();
   disconnectPortalResponse();
   cleanupPendingCall();
@@ -259,7 +276,9 @@ void XdgPortalProvider::handlePortalResponse(uint response,
 
   const QString uri = results.value(QStringLiteral("uri")).toString();
   const QString localPath = QUrl(uri).toLocalFile();
-  if (localPath.isEmpty() || !QFileInfo::exists(localPath)) {
+  const QFileInfo localInfo(localPath);
+  if (localPath.isEmpty() || !localInfo.exists() || !localInfo.isFile() ||
+      localInfo.isSymLink()) {
     emit captureFailed(
         tr("Portal tarafından dönülen görsel dosyası bulunamadı."),
         CaptureErrorCode::InvalidImage);

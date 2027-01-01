@@ -3,6 +3,7 @@
 #include "IScreenshotProvider.hpp"
 #include "ScreenGeometryManager.hpp"
 #include <QObject>
+#include <qwindowdefs.h>
 
 namespace ro_screenshot {
 
@@ -22,6 +23,8 @@ public:
   QImage captureCombinedDesktop() const;
   QImage captureActiveScreen() const;
   QImage captureActiveWindow() const;
+
+  static WId parseActiveWindowId(const QString &xpropOutput);
 
 private:
   ScreenGeometryManager *m_geometryManager{nullptr};
