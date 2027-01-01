@@ -3,7 +3,6 @@
 #include <QDateTime>
 #include <QObject>
 #include <QString>
-#include <QStringList>
 #include <QVector>
 
 namespace ro_screenshot {

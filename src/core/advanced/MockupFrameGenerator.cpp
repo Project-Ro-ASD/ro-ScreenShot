@@ -1,7 +1,8 @@
 #include "MockupFrameGenerator.hpp"
 #include <QPainter>
 #include <QPainterPath>
-#include <cmath>
+#include <QPen>
+#include <algorithm>
 
 namespace ro_screenshot {
 
@@ -70,36 +71,47 @@ QImage MockupFrameGenerator::generate(const QImage &source,
   if (source.isNull())
     return {};
 
-  int headerHeight = options.drawWindowControls ? 32 : 0;
-  int innerW = source.width();
-  int innerH = source.height() + headerHeight;
+  const int padding = std::clamp(options.padding, 0, 512);
+  const int cornerRadius = std::clamp(options.cornerRadius, 0, 256);
+  const int shadowBlur = std::clamp(options.shadowBlur, 0, 256);
+  const int shadowOffsetY = std::clamp(options.shadowOffsetY, -256, 256);
 
-  int totalW = innerW + (options.padding * 2);
-  int totalH = innerH + (options.padding * 2);
+  const int headerHeight = options.drawWindowControls ? 32 : 0;
+  const int innerW = source.width();
+  const int innerH = source.height() + headerHeight;
+
+  const int totalW = innerW + (padding * 2);
+  const int totalH = innerH + (padding * 2);
 
   QImage output(totalW, totalH, QImage::Format_ARGB32_Premultiplied);
+  if (output.isNull())
+    return {};
   output.fill(Qt::transparent);
 
   QPainter painter(&output);
+  if (!painter.isActive())
+    return {};
   painter.setRenderHint(QPainter::Antialiasing, true);
   painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
 
   // 1. Draw Background Gradient
   QRect canvasRect(0, 0, totalW, totalH);
-  QLinearGradient bgGrad = createPresetGradient(options.preset, canvasRect);
+  QLinearGradient bgGrad;
   if (options.preset == MockupPreset::CustomSolid) {
     bgGrad = QLinearGradient(canvasRect.topLeft(), canvasRect.bottomRight());
     bgGrad.setColorAt(0.0, options.customColor1);
     bgGrad.setColorAt(1.0, options.customColor2);
+  } else {
+    bgGrad = createPresetGradient(options.preset, canvasRect);
   }
   painter.fillRect(canvasRect, bgGrad);
 
   // 2. Draw Soft Drop Shadow
-  QRectF innerRect(options.padding, options.padding, innerW, innerH);
-  if (options.shadowBlur > 0) {
-    int passes = 5;
+  QRectF innerRect(padding, padding, innerW, innerH);
+  if (shadowBlur > 0) {
+    const int passes = 5;
     for (int i = passes; i >= 1; --i) {
-      qreal spread = (static_cast<qreal>(options.shadowBlur) / passes) * i;
+      qreal spread = (static_cast<qreal>(shadowBlur) / passes) * i;
       qreal alpha =
           static_cast<qreal>(options.shadowColor.alpha()) / (passes * 1.5);
       QColor c = options.shadowColor;
@@ -107,19 +119,38 @@ QImage MockupFrameGenerator::generate(const QImage &source,
       painter.setPen(Qt::NoPen);
       painter.setBrush(c);
       QRectF shadowRect = innerRect.adjusted(
-          -spread * 0.4,
-          options.shadowOffsetY * (spread / options.shadowBlur) - spread * 0.2,
-          spread * 0.4,
-          options.shadowOffsetY * (spread / options.shadowBlur) + spread * 0.4);
-      painter.drawRoundedRect(shadowRect, options.cornerRadius + spread * 0.3,
-                              options.cornerRadius + spread * 0.3);
+          -spread * 0.4, shadowOffsetY * (spread / shadowBlur) - spread * 0.2,
+          spread * 0.4, shadowOffsetY * (spread / shadowBlur) + spread * 0.4);
+      painter.drawRoundedRect(shadowRect, cornerRadius + spread * 0.3,
+                              cornerRadius + spread * 0.3);
     }
+  }
+
+  // 2b. Draw Soft Subtle Glow Halo around the screenshot frame
+  if (options.drawGlow && padding > 0) {
+    const qreal maxGlowSpread =
+        static_cast<qreal>(std::clamp(padding / 2, 6, 24));
+    const int glowPasses = 6;
+    const qreal penWidth = std::max(2.0, (maxGlowSpread / glowPasses) * 2.2);
+    painter.save();
+    painter.setBrush(Qt::NoBrush);
+    for (int i = glowPasses; i >= 1; --i) {
+      const qreal t = static_cast<qreal>(i) / static_cast<qreal>(glowPasses);
+      const qreal spread = maxGlowSpread * t;
+      const int alpha =
+          std::clamp(static_cast<int>((1.0 - t * 0.75) * 28.0), 4, 32);
+      painter.setPen(QPen(QColor(255, 255, 255, alpha), penWidth));
+      const QRectF glowRect = innerRect.adjusted(-spread * 0.5, -spread * 0.5,
+                                                 spread * 0.5, spread * 0.5);
+      const qreal glowRadius = static_cast<qreal>(cornerRadius) + spread * 0.5;
+      painter.drawRoundedRect(glowRect, glowRadius, glowRadius);
+    }
+    painter.restore();
   }
 
   // 3. Draw Window Container Card
   QPainterPath cardPath;
-  cardPath.addRoundedRect(innerRect, options.cornerRadius,
-                          options.cornerRadius);
+  cardPath.addRoundedRect(innerRect, cornerRadius, cornerRadius);
   painter.save();
   painter.setClipPath(cardPath);
 
@@ -154,8 +185,7 @@ QImage MockupFrameGenerator::generate(const QImage &source,
   // Subtle border highlight
   painter.setPen(QPen(QColor(255, 255, 255, 40), 1.0));
   painter.setBrush(Qt::NoBrush);
-  painter.drawRoundedRect(innerRect, options.cornerRadius,
-                          options.cornerRadius);
+  painter.drawRoundedRect(innerRect, cornerRadius, cornerRadius);
 
   painter.end();
   return output;

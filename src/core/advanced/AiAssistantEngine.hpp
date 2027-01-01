@@ -1,21 +1,19 @@
 #pragma once
 
 #include <QImage>
-#include <QJsonArray>
-#include <QJsonObject>
 #include <QObject>
 #include <QString>
 
 namespace ro_screenshot {
 
-enum class AiTaskType {
-  ExplainError,
-  ExtractCode,
-  SummarizeText,
-  TranslateContent
-};
-
 struct AiResponse {
+  Q_GADGET
+  Q_PROPERTY(bool success MEMBER success)
+  Q_PROPERTY(QString text MEMBER text)
+  Q_PROPERTY(QString codeSnippet MEMBER codeSnippet)
+  Q_PROPERTY(QString errorMessage MEMBER errorMessage)
+
+public:
   bool success{false};
   QString text;
   QString codeSnippet;
@@ -31,6 +29,14 @@ class AiAssistantEngine : public QObject {
       QString endpoint READ endpoint WRITE setEndpoint NOTIFY endpointChanged)
 
 public:
+  enum class AiTaskType {
+    ExplainError,
+    ExtractCode,
+    SummarizeText,
+    TranslateContent
+  };
+  Q_ENUM(AiTaskType)
+
   explicit AiAssistantEngine(QObject *parent = nullptr);
   ~AiAssistantEngine() override = default;
 
@@ -60,5 +66,7 @@ private:
   QString m_endpoint{"https://generativelanguage.googleapis.com/v1beta/models/"
                      "gemini-pro:generateContent"};
 };
+
+using AiTaskType = AiAssistantEngine::AiTaskType;
 
 } // namespace ro_screenshot

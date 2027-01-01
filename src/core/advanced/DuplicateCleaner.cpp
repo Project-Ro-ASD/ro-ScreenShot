@@ -2,6 +2,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
+#include <QSet>
+#include <algorithm>
 
 namespace ro_screenshot {
 
@@ -13,25 +15,42 @@ DuplicateCleaner::findDuplicates(const QStringList &filePaths, int tolerance) {
     QString path;
     quint64 hash;
     qint64 size;
+    qint64 pixelCount;
   };
   QVector<ImageHash> hashes;
+  QSet<QString> seenCanonical;
   hashes.reserve(filePaths.size());
 
   for (const QString &p : filePaths) {
     QFileInfo fi(p);
-    if (!fi.exists())
+    if (!fi.exists() || fi.isSymLink())
       continue;
-    QImage img(p);
+    const QString canonical = fi.canonicalFilePath();
+    if (canonical.isEmpty() || seenCanonical.contains(canonical))
+      continue;
+    QImage img(canonical);
     if (img.isNull())
       continue;
-    quint64 h = PerceptualHashEngine::computeDHash(img);
-    hashes.append({p, h, fi.size()});
+    seenCanonical.insert(canonical);
+    const quint64 h = PerceptualHashEngine::computeDHash(img);
+    const qint64 pixels =
+        static_cast<qint64>(img.width()) * static_cast<qint64>(img.height());
+    hashes.append({p, h, fi.size(), pixels});
   }
+
+  // Deterministic ordering: prefer highest resolution, then largest file size;
+  // stable_sort preserves input order when resolution and file size tie.
+  std::stable_sort(hashes.begin(), hashes.end(),
+                   [](const ImageHash &a, const ImageHash &b) {
+                     if (a.pixelCount != b.pixelCount)
+                       return a.pixelCount > b.pixelCount;
+                     return a.size > b.size;
+                   });
 
   QVector<DuplicateGroup> groups;
   QSet<QString> processed;
 
-  for (int i = 0; i < hashes.size(); ++i) {
+  for (qsizetype i = 0; i < hashes.size(); ++i) {
     if (processed.contains(hashes[i].path))
       continue;
 
@@ -39,7 +58,7 @@ DuplicateCleaner::findDuplicates(const QStringList &filePaths, int tolerance) {
     grp.primaryFilePath = hashes[i].path;
     grp.hash = hashes[i].hash;
 
-    for (int j = i + 1; j < hashes.size(); ++j) {
+    for (qsizetype j = i + 1; j < hashes.size(); ++j) {
       if (processed.contains(hashes[j].path))
         continue;
 
@@ -64,8 +83,14 @@ qint64 DuplicateCleaner::cleanDuplicates(const QVector<DuplicateGroup> &groups,
                                          bool moveToTrash) {
   qint64 freed = 0;
   for (const auto &g : groups) {
+    const QString primaryCanonical =
+        QFileInfo(g.primaryFilePath).canonicalFilePath();
     for (const QString &dup : g.duplicateFilePaths) {
       QFileInfo fi(dup);
+      const QString dupCanonical = fi.canonicalFilePath();
+      if (dupCanonical.isEmpty() || dupCanonical == primaryCanonical) {
+        continue;
+      }
       qint64 sz = fi.size();
       bool ok = false;
       if (moveToTrash) {

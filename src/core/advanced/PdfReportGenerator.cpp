@@ -1,8 +1,12 @@
 #include "PdfReportGenerator.hpp"
 #include <QFileInfo>
+#include <QFont>
 #include <QImage>
+#include <QPageLayout>
+#include <QPageSize>
 #include <QPainter>
 #include <QPdfWriter>
+#include <QPen>
 #include <QSysInfo>
 
 namespace ro_screenshot {
@@ -46,30 +50,32 @@ bool PdfReportGenerator::generateReport(const QString &outputPath,
   painter.setPen(QColor("#334155"));
 
   int currentY = 550;
-  painter.drawText(
-      margin, currentY,
-      QString("Generated: %1")
-          .arg(QDateTime::currentDateTime().toString(Qt::ISODate)));
-  currentY += 80;
-  painter.drawText(
-      margin, currentY,
-      QString("Author: %1 (%2)").arg(options.author, options.organization));
+  if (options.includeTimestamps) {
+    painter.drawText(
+        margin, currentY,
+        QStringLiteral("Generated: %1")
+            .arg(QDateTime::currentDateTime().toString(Qt::ISODate)));
+    currentY += 80;
+  }
+  painter.drawText(margin, currentY,
+                   QStringLiteral("Author: %1 (%2)")
+                       .arg(options.author, options.organization));
   currentY += 80;
   painter.drawText(margin, currentY,
-                   QString("Total Screenshots: %1").arg(entries.size()));
+                   QStringLiteral("Total Screenshots: %1").arg(entries.size()));
   currentY += 80;
 
   if (options.includeSystemInfo) {
-    painter.drawText(margin, currentY,
-                     QString("System: %1 | Kernel: %2 | Architecture: %3")
-                         .arg(QSysInfo::prettyProductName(),
-                              QSysInfo::kernelVersion(),
-                              QSysInfo::currentCpuArchitecture()));
+    painter.drawText(
+        margin, currentY,
+        QStringLiteral("System: %1 | Kernel: %2 | Architecture: %3")
+            .arg(QSysInfo::prettyProductName(), QSysInfo::kernelVersion(),
+                 QSysInfo::currentCpuArchitecture()));
     currentY += 100;
   }
 
   if (!options.notes.isEmpty()) {
-    painter.drawText(margin, currentY, "Notes:");
+    painter.drawText(margin, currentY, QStringLiteral("Notes:"));
     currentY += 60;
     QRect notesRect(margin, currentY, contentWidth, 400);
     painter.drawText(notesRect, Qt::TextWordWrap, options.notes);
@@ -80,7 +86,8 @@ bool PdfReportGenerator::generateReport(const QString &outputPath,
   if (options.includeTableOfContents) {
     QFont tocHeader("Sans Serif", 14, QFont::Bold);
     painter.setFont(tocHeader);
-    painter.drawText(margin, currentY, "Table of Contents / Items");
+    painter.drawText(margin, currentY,
+                     QStringLiteral("Table of Contents / Items"));
     currentY += 80;
 
     painter.setFont(metaFont);
@@ -88,7 +95,7 @@ bool PdfReportGenerator::generateReport(const QString &outputPath,
     for (const auto &entry : entries) {
       if (currentY > pageHeight - 300)
         break;
-      QString line = QString("%1. %2").arg(itemNum++).arg(
+      QString line = QStringLiteral("%1. %2").arg(itemNum++).arg(
           entry.title.isEmpty() ? QFileInfo(entry.imagePath).fileName()
                                 : entry.title);
       painter.drawText(margin, currentY, line);
@@ -99,7 +106,7 @@ bool PdfReportGenerator::generateReport(const QString &outputPath,
   painter.restore();
 
   // 2. Individual Screenshot Pages
-  for (int i = 0; i < entries.size(); ++i) {
+  for (qsizetype i = 0; i < entries.size(); ++i) {
     writer.newPage();
     const auto &entry = entries[i];
 
@@ -108,7 +115,7 @@ bool PdfReportGenerator::generateReport(const QString &outputPath,
     painter.setFont(QFont("Sans Serif", 12, QFont::Bold));
     painter.setPen(Qt::white);
     QString headerText =
-        QString("Item %1 / %2: %3")
+        QStringLiteral("Item %1 / %2: %3")
             .arg(i + 1)
             .arg(entries.size())
             .arg(entry.title.isEmpty() ? QFileInfo(entry.imagePath).fileName()
@@ -119,52 +126,56 @@ bool PdfReportGenerator::generateReport(const QString &outputPath,
     // Page footer
     painter.setFont(QFont("Sans Serif", 8));
     painter.setPen(QColor("#64748B"));
-    painter.drawText(QRect(margin, pageHeight - 120, contentWidth, 60),
-                     Qt::AlignCenter,
-                     QString("ro-ScreenShot Report • Page %1").arg(i + 2));
+    painter.drawText(
+        QRect(margin, pageHeight - 120, contentWidth, 60), Qt::AlignCenter,
+        QStringLiteral("ro-ScreenShot Report • Page %1").arg(i + 2));
 
     int itemY = 180;
 
     // Metadata box
     painter.setFont(QFont("Sans Serif", 9));
     painter.setPen(QColor("#334155"));
-    if (entry.timestamp.isValid()) {
-      painter.drawText(
-          margin, itemY,
-          QString("Captured: %1").arg(entry.timestamp.toString(Qt::ISODate)));
+    if (options.includeTimestamps && entry.timestamp.isValid()) {
+      painter.drawText(margin, itemY,
+                       QStringLiteral("Captured: %1")
+                           .arg(entry.timestamp.toString(Qt::ISODate)));
       itemY += 50;
     }
     if (!entry.tags.isEmpty()) {
-      painter.drawText(margin, itemY, QString("Tags: %1").arg(entry.tags));
+      painter.drawText(margin, itemY,
+                       QStringLiteral("Tags: %1").arg(entry.tags));
       itemY += 50;
     }
     if (!entry.description.isEmpty()) {
       QRect descRect(margin, itemY, contentWidth, 120);
-      painter.drawText(descRect, Qt::TextWordWrap,
-                       QString("Description: %1").arg(entry.description));
+      painter.drawText(
+          descRect, Qt::TextWordWrap,
+          QStringLiteral("Description: %1").arg(entry.description));
       itemY += 140;
     }
 
     // Screenshot Image
     QImage img(entry.imagePath);
     if (!img.isNull()) {
-      int maxImgW = contentWidth;
-      int maxImgH = pageHeight - itemY - 200;
-      QImage scaled = img.scaled(maxImgW, maxImgH, Qt::KeepAspectRatio,
-                                 Qt::SmoothTransformation);
+      const int maxImgW = contentWidth;
+      const int maxImgH = pageHeight - itemY - 200;
+      if (maxImgW > 0 && maxImgH > 0) {
+        QImage scaled = img.scaled(maxImgW, maxImgH, Qt::KeepAspectRatio,
+                                   Qt::SmoothTransformation);
+        if (!scaled.isNull()) {
+          const int drawX = margin + (contentWidth - scaled.width()) / 2;
+          painter.drawImage(drawX, itemY, scaled);
 
-      int drawX = margin + (contentWidth - scaled.width()) / 2;
-      painter.drawImage(drawX, itemY, scaled);
-
-      // Border around image
-      painter.setPen(QPen(QColor("#CBD5E1"), 2));
-      painter.setBrush(Qt::NoBrush);
-      painter.drawRect(drawX, itemY, scaled.width(), scaled.height());
+          // Border around image
+          painter.setPen(QPen(QColor("#CBD5E1"), 2));
+          painter.setBrush(Qt::NoBrush);
+          painter.drawRect(drawX, itemY, scaled.width(), scaled.height());
+        }
+      }
     }
   }
 
-  painter.end();
-  return true;
+  return painter.end();
 }
 
 } // namespace ro_screenshot
