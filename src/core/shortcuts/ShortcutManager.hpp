@@ -20,24 +20,26 @@ public:
   // Shortcut definition list
   QVector<ShortcutItem> shortcuts() const;
   ShortcutItem shortcut(ShortcutAction action) const;
-  QString keySequence(ShortcutAction action) const;
-  bool setKeySequence(ShortcutAction action, const QString &keySequence);
+  Q_INVOKABLE QString keySequence(ShortcutAction action) const;
+  Q_INVOKABLE bool setKeySequence(ShortcutAction action,
+                                  const QString &keySequence);
 
   // Conflict detection
-  bool hasConflict(ShortcutAction action, const QString &candidateSequence,
-                   ShortcutAction *conflictingAction = nullptr) const;
+  Q_INVOKABLE bool
+  hasConflict(ShortcutAction action, const QString &candidateSequence,
+              ShortcutAction *conflictingAction = nullptr) const;
   QVector<QPair<ShortcutAction, ShortcutAction>> allConflicts() const;
 
   // Reset
-  void resetToDefaults();
-  void resetShortcut(ShortcutAction action);
+  Q_INVOKABLE void resetToDefaults();
+  Q_INVOKABLE void resetShortcut(ShortcutAction action);
 
   // Exporters / Config Generators for Linux Desktop Environments & Window
   // Managers
-  QString generateKdeShortcutsConfig() const;
-  QString generateGnomeShortcutsScript() const;
-  QString generateHyprlandConfig() const;
-  QString generateSwayConfig() const;
+  Q_INVOKABLE QString generateKdeShortcutsConfig() const;
+  Q_INVOKABLE QString generateGnomeShortcutsScript() const;
+  Q_INVOKABLE QString generateHyprlandConfig() const;
+  Q_INVOKABLE QString generateSwayConfig() const;
 
   // Settings persistence
   void load();

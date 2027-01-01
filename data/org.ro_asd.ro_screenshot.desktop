@@ -1,68 +1,103 @@
 [Desktop Entry]
 Name=Screenshot
 Name[tr]=Ekran Görüntüsü
+Name[de]=Bildschirmfoto
+Name[es]=Captura de pantalla
 GenericName=Screen Capture and Gallery
 GenericName[tr]=Ekran Yakalama ve Galeri
+GenericName[de]=Bildschirmaufnahme und Galerie
+GenericName[es]=Captura de pantalla y galería
 Comment=Modern Linux & Wayland screen capture and management tool
 Comment[tr]=Modern Linux & Wayland Ekran Yakalama ve Yönetim Aracı
+Comment[de]=Modernes Linux- & Wayland-Werkzeug für Bildschirmaufnahmen und Verwaltung
+Comment[es]=Herramienta moderna de captura y gestión de pantalla para Linux y Wayland
 Exec=ro-screenshot
 Icon=org.ro_asd.ro_screenshot
 Terminal=false
 Type=Application
 Categories=Graphics;2DGraphics;RasterGraphics;
-Keywords=ro-ScreenShot;Ro-ScreenShot;RoScreenShot;screenshot;capture;sniper;region;ekran;yakalama;galeri;
+Keywords=ro-ScreenShot;Ro-ScreenShot;RoScreenShot;screenshot;capture;sniper;region;gallery;
 Keywords[tr]=ro-ScreenShot;Ro-ScreenShot;RoScreenShot;ekran;görüntüsü;yakalama;galeri;screenshot;
+Keywords[de]=ro-ScreenShot;Ro-ScreenShot;RoScreenShot;Bildschirmfoto;Screenshot;Aufnahme;Bereich;Galerie;
+Keywords[es]=ro-ScreenShot;Ro-ScreenShot;RoScreenShot;captura;pantalla;región;galería;screenshot;
 StartupNotify=true
 Actions=CaptureRegion;CaptureFullscreen;CaptureWindow;CaptureDelayed;CaptureRegionCopy;CaptureRegionSave;CaptureLastRegion;OpenLibrary;OpenSettings;
 
 [Desktop Action CaptureRegion]
-Name=Bölge Seçimi Yakala
+Name=Capture Region
+Name[tr]=Bölge Seçimi Yakala
+Name[de]=Bereich aufnehmen
+Name[es]=Capturar región
 Exec=ro-screenshot --region
 Icon=camera-photo
-X-KDE-Shortcuts=Shift+Print
+X-KDE-Shortcuts=Ctrl+Shift+Print
 
 [Desktop Action CaptureFullscreen]
-Name=Tam Ekran Yakala
+Name=Capture Fullscreen
+Name[tr]=Tam Ekran Yakala
+Name[de]=Vollbild aufnehmen
+Name[es]=Capturar pantalla completa
 Exec=ro-screenshot --fullscreen
 Icon=view-fullscreen
 X-KDE-Shortcuts=Print
 
 [Desktop Action CaptureWindow]
-Name=Pencere Yakala
+Name=Capture Window
+Name[tr]=Pencere Yakala
+Name[de]=Fenster aufnehmen
+Name[es]=Capturar ventana
 Exec=ro-screenshot --window
 Icon=window-duplicate
 X-KDE-Shortcuts=Alt+Print
 
 [Desktop Action CaptureDelayed]
-Name=5 Saniye Gecikmeli Bölge Yakala
+Name=Capture Region (5s Delay)
+Name[tr]=5 Saniye Gecikmeli Bölge Yakala
+Name[de]=Bereich aufnehmen (5s Verzögerung)
+Name[es]=Capturar región (retraso de 5s)
 Exec=ro-screenshot --region --delay 5
 Icon=chronometer
-X-KDE-Shortcuts=Ctrl+Print
-
-[Desktop Action CaptureRegionCopy]
-Name=Bölgeyi Panoya Kopyala
-Exec=ro-screenshot --region --copy-only
-Icon=edit-copy
-X-KDE-Shortcuts=Ctrl+Shift+Print
-
-[Desktop Action CaptureRegionSave]
-Name=Bölgeyi Diske Kaydet
-Exec=ro-screenshot --region --save-only
-Icon=document-save
 X-KDE-Shortcuts=Ctrl+Alt+Print
 
+[Desktop Action CaptureRegionCopy]
+Name=Copy Region to Clipboard
+Name[tr]=Bölgeyi Panoya Kopyala
+Name[de]=Bereich in Zwischenablage kopieren
+Name[es]=Copiar región al portapapeles
+Exec=ro-screenshot --region --copy-only
+Icon=edit-copy
+X-KDE-Shortcuts=Ctrl+Print
+
+[Desktop Action CaptureRegionSave]
+Name=Save Region to Disk
+Name[tr]=Bölgeyi Diske Kaydet
+Name[de]=Bereich auf Datenträger speichern
+Name[es]=Guardar región en disco
+Exec=ro-screenshot --region --save-only
+Icon=document-save
+X-KDE-Shortcuts=Meta+Print
+
 [Desktop Action CaptureLastRegion]
-Name=Son Bölgeyi Tekrar Yakala
+Name=Re-capture Last Region
+Name[tr]=Son Bölgeyi Tekrar Yakala
+Name[de]=Letzten Bereich erneut aufnehmen
+Name[es]=Recapturar última región
 Exec=ro-screenshot --last-region
 Icon=view-refresh
-X-KDE-Shortcuts=Ctrl+Shift+R
+X-KDE-Shortcuts=Shift+Print
 
 [Desktop Action OpenLibrary]
-Name=Galeri / Kütüphane
+Name=Gallery / Library
+Name[tr]=Galeri / Kütüphane
+Name[de]=Galerie / Bibliothek
+Name[es]=Galería / Biblioteca
 Exec=ro-screenshot --library
 Icon=folder-pictures
 
 [Desktop Action OpenSettings]
-Name=Ayarlar
+Name=Settings
+Name[tr]=Ayarlar
+Name[de]=Einstellungen
+Name[es]=Ajustes
 Exec=ro-screenshot --settings
 Icon=configure

@@ -5,7 +5,65 @@ namespace ro_screenshot {
 
 namespace {
 constexpr const char *SHORTCUT_GROUP = "Shortcuts";
+
+QString mapActionToCli(ShortcutAction action) {
+  switch (action) {
+  case ShortcutAction::CaptureRegion:
+    return QStringLiteral("ro-screenshot --region");
+  case ShortcutAction::CaptureFullscreen:
+    return QStringLiteral("ro-screenshot --fullscreen");
+  case ShortcutAction::CaptureWindow:
+    return QStringLiteral("ro-screenshot --window");
+  case ShortcutAction::CaptureLastRegion:
+    return QStringLiteral("ro-screenshot --last-region");
+  case ShortcutAction::CaptureRegionCopyOnly:
+    return QStringLiteral("ro-screenshot --region --copy-only");
+  case ShortcutAction::CaptureRegionSaveOnly:
+    return QStringLiteral("ro-screenshot --region --save-only");
+  case ShortcutAction::CaptureFullscreenDelayed:
+    return QStringLiteral("ro-screenshot --fullscreen --delay 5");
+  case ShortcutAction::CaptureWindowDelayed:
+    return QStringLiteral("ro-screenshot --window --delay 5");
+  case ShortcutAction::OpenGallery:
+    return QStringLiteral("ro-screenshot --library");
+  case ShortcutAction::OpenSettings:
+    return QStringLiteral("ro-screenshot --settings");
+  case ShortcutAction::ColorPicker:
+    return QStringLiteral("ro-screenshot --color-picker");
+  case ShortcutAction::ToggleRecording:
+    return QStringLiteral("ro-screenshot --record");
+  }
+  return QStringLiteral("ro-screenshot");
 }
+
+QString mapActionToDesktopAction(ShortcutAction action) {
+  switch (action) {
+  case ShortcutAction::CaptureRegion:
+    return QStringLiteral("CaptureRegion");
+  case ShortcutAction::CaptureFullscreen:
+    return QStringLiteral("CaptureFullscreen");
+  case ShortcutAction::CaptureWindow:
+    return QStringLiteral("CaptureWindow");
+  case ShortcutAction::CaptureLastRegion:
+    return QStringLiteral("CaptureLastRegion");
+  case ShortcutAction::CaptureRegionCopyOnly:
+    return QStringLiteral("CaptureRegionCopy");
+  case ShortcutAction::CaptureRegionSaveOnly:
+    return QStringLiteral("CaptureRegionSave");
+  case ShortcutAction::CaptureFullscreenDelayed:
+    return QStringLiteral("CaptureDelayed");
+  case ShortcutAction::OpenGallery:
+    return QStringLiteral("OpenLibrary");
+  case ShortcutAction::OpenSettings:
+    return QStringLiteral("OpenSettings");
+  case ShortcutAction::CaptureWindowDelayed:
+  case ShortcutAction::ColorPicker:
+  case ShortcutAction::ToggleRecording:
+    return {};
+  }
+  return {};
+}
+} // namespace
 
 ShortcutManager::ShortcutManager(QObject *parent)
     : QObject(parent), m_settings("ro-asd", "ro-screenshot") {
@@ -135,7 +193,17 @@ bool ShortcutManager::setKeySequence(ShortcutAction action,
   if (!m_shortcuts.contains(action)) {
     return false;
   }
-  m_shortcuts[action].currentKeySequence = keySequence;
+  const QString trimmed = keySequence.trimmed();
+  if (!trimmed.isEmpty()) {
+    const QKeySequence parsed = QKeySequence::fromString(trimmed);
+    if (parsed.isEmpty()) {
+      return false;
+    }
+    m_shortcuts[action].currentKeySequence =
+        parsed.toString(QKeySequence::PortableText);
+  } else {
+    m_shortcuts[action].currentKeySequence.clear();
+  }
   save();
   emit shortcutsChanged();
   return true;
@@ -168,11 +236,11 @@ QVector<QPair<ShortcutAction, ShortcutAction>>
 ShortcutManager::allConflicts() const {
   QVector<QPair<ShortcutAction, ShortcutAction>> conflicts;
   const auto keys = m_shortcuts.keys();
-  for (int i = 0; i < keys.size(); ++i) {
+  for (qsizetype i = 0; i < keys.size(); ++i) {
     const auto seqA = QKeySequence(m_shortcuts[keys[i]].currentKeySequence);
     if (seqA.isEmpty())
       continue;
-    for (int j = i + 1; j < keys.size(); ++j) {
+    for (qsizetype j = i + 1; j < keys.size(); ++j) {
       const auto seqB = QKeySequence(m_shortcuts[keys[j]].currentKeySequence);
       if (seqA == seqB) {
         conflicts.append(qMakePair(keys[i], keys[j]));
@@ -206,40 +274,21 @@ QString ShortcutManager::generateKdeShortcutsConfig() const {
   const QString friendlyName = QGuiApplication::applicationDisplayName();
   out += QStringLiteral("_k_friendly_name=") + friendlyName + '\n';
 
-  const auto mapActionToCli = [](ShortcutAction action) -> QString {
-    switch (action) {
-    case ShortcutAction::CaptureRegion:
-      return QStringLiteral("ro-screenshot --region");
-    case ShortcutAction::CaptureFullscreen:
-      return QStringLiteral("ro-screenshot --fullscreen");
-    case ShortcutAction::CaptureWindow:
-      return QStringLiteral("ro-screenshot --window");
-    case ShortcutAction::CaptureLastRegion:
-      return QStringLiteral("ro-screenshot --last-region");
-    case ShortcutAction::CaptureRegionCopyOnly:
-      return QStringLiteral("ro-screenshot --region --copy-only");
-    case ShortcutAction::CaptureRegionSaveOnly:
-      return QStringLiteral("ro-screenshot --region --save-only");
-    case ShortcutAction::CaptureFullscreenDelayed:
-      return QStringLiteral("ro-screenshot --fullscreen --delay 5");
-    case ShortcutAction::CaptureWindowDelayed:
-      return QStringLiteral("ro-screenshot --window --delay 5");
-    case ShortcutAction::OpenGallery:
-      return QStringLiteral("ro-screenshot --library");
-    case ShortcutAction::OpenSettings:
-      return QStringLiteral("ro-screenshot --settings");
-    case ShortcutAction::ColorPicker:
-      return QStringLiteral("ro-screenshot --color-picker");
-    case ShortcutAction::ToggleRecording:
-      return QStringLiteral("ro-screenshot --record");
-    }
-    return QStringLiteral("ro-screenshot");
-  };
-
   for (auto it = m_shortcuts.constBegin(); it != m_shortcuts.constEnd(); ++it) {
+    const QString desktopAction = mapActionToDesktopAction(it.key());
+    const QString currentSeq = it.value().currentKeySequence.trimmed().isEmpty()
+                                   ? QStringLiteral("none")
+                                   : it.value().currentKeySequence.trimmed();
+    if (desktopAction.isEmpty()) {
+      out += QStringLiteral("# Custom command (%1, %2): %3\n")
+                 .arg(it.value().name, currentSeq, mapActionToCli(it.key()));
+      continue;
+    }
+    const QString defaultSeq = it.value().defaultKeySequence.trimmed().isEmpty()
+                                   ? QStringLiteral("none")
+                                   : it.value().defaultKeySequence.trimmed();
     out += QStringLiteral("%1=%2,%3,%4\n")
-               .arg(it.value().id, it.value().currentKeySequence,
-                    it.value().defaultKeySequence, it.value().name);
+               .arg(desktopAction, currentSeq, defaultSeq, it.value().name);
     out += QStringLiteral("# Command: %1\n").arg(mapActionToCli(it.key()));
   }
   return out;
@@ -253,66 +302,96 @@ QString ShortcutManager::generateGnomeShortcutsScript() const {
   out += QStringLiteral("BASE_PATH=\"/org/gnome/settings-daemon/plugins/"
                         "media-keys/custom-keybindings\"\n");
 
-  int index = 0;
-  QStringList customList;
+  QStringList customPaths;
 
-  const auto mapActionToCli = [](ShortcutAction action) -> QString {
-    switch (action) {
-    case ShortcutAction::CaptureRegion:
-      return QStringLiteral("ro-screenshot --region");
-    case ShortcutAction::CaptureFullscreen:
-      return QStringLiteral("ro-screenshot --fullscreen");
-    case ShortcutAction::CaptureWindow:
-      return QStringLiteral("ro-screenshot --window");
-    case ShortcutAction::CaptureLastRegion:
-      return QStringLiteral("ro-screenshot --last-region");
-    case ShortcutAction::CaptureRegionCopyOnly:
-      return QStringLiteral("ro-screenshot --region --copy-only");
-    case ShortcutAction::CaptureRegionSaveOnly:
-      return QStringLiteral("ro-screenshot --region --save-only");
-    case ShortcutAction::CaptureFullscreenDelayed:
-      return QStringLiteral("ro-screenshot --fullscreen --delay 5");
-    case ShortcutAction::CaptureWindowDelayed:
-      return QStringLiteral("ro-screenshot --window --delay 5");
-    case ShortcutAction::OpenGallery:
-      return QStringLiteral("ro-screenshot --library");
-    case ShortcutAction::OpenSettings:
-      return QStringLiteral("ro-screenshot --settings");
-    case ShortcutAction::ColorPicker:
-      return QStringLiteral("ro-screenshot --color-picker");
-    case ShortcutAction::ToggleRecording:
-      return QStringLiteral("ro-screenshot --record");
-    }
-    return QStringLiteral("ro-screenshot");
+  const auto shellQuote = [](const QString &value) -> QString {
+    QString escaped = value;
+    escaped.replace(QLatin1Char('\''), QStringLiteral("'\\''"));
+    return QStringLiteral("'") + escaped + QStringLiteral("'");
   };
 
-  for (auto it = m_shortcuts.constBegin(); it != m_shortcuts.constEnd();
-       ++it, ++index) {
-    const QString customBinding = QStringLiteral("custom%1").arg(index);
-    customList.append(
-        QStringLiteral("'%1/%2/'")
-            .arg(QStringLiteral("/org/gnome/settings-daemon/plugins/media-keys/"
-                                "custom-keybindings"),
-                 customBinding));
+  const auto mapQtToGtk = [](const QString &seq) -> QString {
+    const QString normalized =
+        QKeySequence::fromString(seq).toString(QKeySequence::PortableText);
+    const QStringList parts =
+        normalized.split(QLatin1Char('+'), Qt::SkipEmptyParts);
+    if (parts.isEmpty()) {
+      return {};
+    }
+    QString result;
+    for (qsizetype i = 0; i + 1 < parts.size(); ++i) {
+      const QString mod = parts.at(i).trimmed();
+      if (mod.compare(QStringLiteral("Ctrl"), Qt::CaseInsensitive) == 0) {
+        result += QStringLiteral("<Control>");
+      } else if (mod.compare(QStringLiteral("Shift"), Qt::CaseInsensitive) ==
+                 0) {
+        result += QStringLiteral("<Shift>");
+      } else if (mod.compare(QStringLiteral("Alt"), Qt::CaseInsensitive) == 0) {
+        result += QStringLiteral("<Alt>");
+      } else if (mod.compare(QStringLiteral("Meta"), Qt::CaseInsensitive) ==
+                 0) {
+        result += QStringLiteral("<Super>");
+      } else {
+        result += QStringLiteral("<%1>").arg(mod);
+      }
+    }
+    result += parts.last().trimmed();
+    return result;
+  };
+
+  for (auto it = m_shortcuts.constBegin(); it != m_shortcuts.constEnd(); ++it) {
+    const QString customBinding =
+        QStringLiteral("ro-screenshot-%1").arg(it.value().id);
+    const QString gtkBinding = mapQtToGtk(it.value().currentKeySequence);
+    const QString fullPath =
+        QStringLiteral("/org/gnome/settings-daemon/plugins/media-keys/"
+                       "custom-keybindings/%1/")
+            .arg(customBinding);
+    customPaths.append(shellQuote(fullPath));
 
     out += QStringLiteral("gsettings set "
                           "org.gnome.settings-daemon.plugins.media-keys.custom-"
-                          "keybinding:$BASE_PATH/%1/ name \"%2\"\n")
-               .arg(customBinding, it.value().name);
+                          "keybinding:$BASE_PATH/%1/ name %2\n")
+               .arg(customBinding, shellQuote(it.value().name));
     out += QStringLiteral("gsettings set "
                           "org.gnome.settings-daemon.plugins.media-keys.custom-"
-                          "keybinding:$BASE_PATH/%1/ command \"%2\"\n")
-               .arg(customBinding, mapActionToCli(it.key()));
+                          "keybinding:$BASE_PATH/%1/ command %2\n")
+               .arg(customBinding, shellQuote(mapActionToCli(it.key())));
     out += QStringLiteral("gsettings set "
                           "org.gnome.settings-daemon.plugins.media-keys.custom-"
-                          "keybinding:$BASE_PATH/%1/ binding \"%2\"\n\n")
-               .arg(customBinding, it.value().currentKeySequence);
+                          "keybinding:$BASE_PATH/%1/ binding %2\n\n")
+               .arg(customBinding, shellQuote(gtkBinding));
   }
 
   out += QStringLiteral(
-             "gsettings set org.gnome.settings-daemon.plugins.media-keys "
-             "custom-keybindings \"[%1]\"\n")
-             .arg(customList.join(QStringLiteral(", ")));
+      "EXISTING=$(gsettings get org.gnome.settings-daemon.plugins."
+      "media-keys custom-keybindings)\n"
+      "if [ \"$EXISTING\" = \"@as []\" ] || [ \"$EXISTING\" = \"[]\" ] || "
+      "[ -z \"$EXISTING\" ]; then\n"
+      "  UPDATED=\"[]\"\n"
+      "else\n"
+      "  UPDATED=\"$EXISTING\"\n"
+      "fi\n"
+      "RO_PATHS=(\n");
+  for (const QString &quotedPath : customPaths) {
+    out += QStringLiteral("  %1\n").arg(quotedPath);
+  }
+  out += QStringLiteral(
+      ")\n"
+      "for ITEM in \"${RO_PATHS[@]}\"; do\n"
+      "  case \"$UPDATED\" in\n"
+      "    *\"'$ITEM'\"*|*\"\\\"$ITEM\\\"\"*) ;;\n"
+      "    *)\n"
+      "      if [ \"$UPDATED\" = \"[]\" ]; then\n"
+      "        UPDATED=\"['$ITEM']\"\n"
+      "      else\n"
+      "        UPDATED=\"${UPDATED%]}, '$ITEM']\"\n"
+      "      fi\n"
+      "      ;;\n"
+      "  esac\n"
+      "done\n"
+      "gsettings set org.gnome.settings-daemon.plugins.media-keys "
+      "custom-keybindings \"$UPDATED\"\n");
   return out;
 }
 
@@ -323,57 +402,38 @@ QString ShortcutManager::generateHyprlandConfig() const {
       QStringLiteral("# Add these lines to ~/.config/hypr/hyprland.conf\n\n");
 
   const auto mapQtToHypr = [](const QString &seq) -> QString {
-    QString res = seq;
-    res.replace("Ctrl", "CONTROL");
-    res.replace("Shift", "SHIFT");
-    res.replace("Alt", "ALT");
-    res.replace("Meta", "SUPER");
-    res.replace("+", ", ");
-    return res;
+    const QStringList parts = seq.split(QLatin1Char('+'), Qt::SkipEmptyParts);
+    if (parts.isEmpty()) {
+      return QStringLiteral(", ");
+    }
+    QStringList mods;
+    for (qsizetype i = 0; i + 1 < parts.size(); ++i) {
+      const QString mod = parts.at(i).trimmed();
+      if (mod.compare(QStringLiteral("Ctrl"), Qt::CaseInsensitive) == 0) {
+        mods.append(QStringLiteral("CONTROL"));
+      } else if (mod.compare(QStringLiteral("Shift"), Qt::CaseInsensitive) ==
+                 0) {
+        mods.append(QStringLiteral("SHIFT"));
+      } else if (mod.compare(QStringLiteral("Alt"), Qt::CaseInsensitive) == 0) {
+        mods.append(QStringLiteral("ALT"));
+      } else if (mod.compare(QStringLiteral("Meta"), Qt::CaseInsensitive) ==
+                 0) {
+        mods.append(QStringLiteral("SUPER"));
+      } else {
+        mods.append(mod.toUpper());
+      }
+    }
+    const QString key = parts.last().trimmed();
+    return mods.join(QLatin1Char(' ')) + QStringLiteral(", ") + key;
   };
 
   for (auto it = m_shortcuts.constBegin(); it != m_shortcuts.constEnd(); ++it) {
-    QString cli;
-    switch (it.key()) {
-    case ShortcutAction::CaptureRegion:
-      cli = "ro-screenshot --region";
-      break;
-    case ShortcutAction::CaptureFullscreen:
-      cli = "ro-screenshot --fullscreen";
-      break;
-    case ShortcutAction::CaptureWindow:
-      cli = "ro-screenshot --window";
-      break;
-    case ShortcutAction::CaptureLastRegion:
-      cli = "ro-screenshot --last-region";
-      break;
-    case ShortcutAction::CaptureRegionCopyOnly:
-      cli = "ro-screenshot --region --copy-only";
-      break;
-    case ShortcutAction::CaptureRegionSaveOnly:
-      cli = "ro-screenshot --region --save-only";
-      break;
-    case ShortcutAction::CaptureFullscreenDelayed:
-      cli = "ro-screenshot --fullscreen --delay 5";
-      break;
-    case ShortcutAction::CaptureWindowDelayed:
-      cli = "ro-screenshot --window --delay 5";
-      break;
-    case ShortcutAction::OpenGallery:
-      cli = "ro-screenshot --library";
-      break;
-    case ShortcutAction::OpenSettings:
-      cli = "ro-screenshot --settings";
-      break;
-    case ShortcutAction::ColorPicker:
-      cli = "ro-screenshot --color-picker";
-      break;
-    case ShortcutAction::ToggleRecording:
-      cli = "ro-screenshot --record";
-      break;
+    const QString seq = it.value().currentKeySequence.trimmed();
+    if (seq.isEmpty()) {
+      continue;
     }
     out += QStringLiteral("bind = %1, exec, %2\n")
-               .arg(mapQtToHypr(it.value().currentKeySequence), cli);
+               .arg(mapQtToHypr(seq), mapActionToCli(it.key()));
   }
   return out;
 }
@@ -391,47 +451,12 @@ QString ShortcutManager::generateSwayConfig() const {
   };
 
   for (auto it = m_shortcuts.constBegin(); it != m_shortcuts.constEnd(); ++it) {
-    QString cli;
-    switch (it.key()) {
-    case ShortcutAction::CaptureRegion:
-      cli = "ro-screenshot --region";
-      break;
-    case ShortcutAction::CaptureFullscreen:
-      cli = "ro-screenshot --fullscreen";
-      break;
-    case ShortcutAction::CaptureWindow:
-      cli = "ro-screenshot --window";
-      break;
-    case ShortcutAction::CaptureLastRegion:
-      cli = "ro-screenshot --last-region";
-      break;
-    case ShortcutAction::CaptureRegionCopyOnly:
-      cli = "ro-screenshot --region --copy-only";
-      break;
-    case ShortcutAction::CaptureRegionSaveOnly:
-      cli = "ro-screenshot --region --save-only";
-      break;
-    case ShortcutAction::CaptureFullscreenDelayed:
-      cli = "ro-screenshot --fullscreen --delay 5";
-      break;
-    case ShortcutAction::CaptureWindowDelayed:
-      cli = "ro-screenshot --window --delay 5";
-      break;
-    case ShortcutAction::OpenGallery:
-      cli = "ro-screenshot --library";
-      break;
-    case ShortcutAction::OpenSettings:
-      cli = "ro-screenshot --settings";
-      break;
-    case ShortcutAction::ColorPicker:
-      cli = "ro-screenshot --color-picker";
-      break;
-    case ShortcutAction::ToggleRecording:
-      cli = "ro-screenshot --record";
-      break;
+    const QString seq = it.value().currentKeySequence.trimmed();
+    if (seq.isEmpty()) {
+      continue;
     }
     out += QStringLiteral("bindsym %1 exec %2\n")
-               .arg(mapQtToSway(it.value().currentKeySequence), cli);
+               .arg(mapQtToSway(seq), mapActionToCli(it.key()));
   }
   return out;
 }
