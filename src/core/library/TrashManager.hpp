@@ -14,6 +14,7 @@
 #include <QMutex>
 #include <QMutexLocker>
 #include <QRegularExpression>
+#include <QStandardPaths>
 #include <QString>
 #include <QUrl>
 #include <QVariantMap>
@@ -84,6 +85,9 @@ public:
 
     QString trashedPath;
     bool success = QFile::moveToTrash(filePath, &trashedPath);
+    if (!success) {
+      success = trashWithFallback(info.absoluteFilePath(), &trashedPath);
+    }
     if (success) {
       QMutexLocker locker(&m_mutex);
       TrashRecord record;
@@ -155,7 +159,7 @@ public:
     // Attempt to restore
     QFileInfo origInfo(record.originalPath);
     QDir().mkpath(origInfo.absolutePath());
-    if (QFile::rename(record.trashedPath, record.originalPath)) {
+    if (movePath(record.trashedPath, record.originalPath)) {
       const QFileInfo trashedInfo(record.trashedPath);
       const QDir filesDir = trashedInfo.dir();
       if (filesDir.dirName() == QStringLiteral("files")) {
@@ -309,6 +313,92 @@ public:
   }
 
 private:
+  static bool movePath(const QString &source, const QString &destination) {
+    if (QFile::rename(source, destination)) {
+      return true;
+    }
+
+    // rename() fails with EXDEV when the library and the home trash live on
+    // different filesystems. Fall back to copy + remove for regular files.
+    const QFileInfo sourceInfo(source);
+    if (!sourceInfo.isFile()) {
+      return false;
+    }
+    if (!QFile::copy(source, destination)) {
+      return false;
+    }
+    QFile::setPermissions(destination, QFile::permissions(source));
+    if (!QFile::remove(source)) {
+      QFile::remove(destination);
+      return false;
+    }
+    return true;
+  }
+
+  static bool trashWithFallback(const QString &absolutePath,
+                                QString *trashedPath) {
+    const QString dataLocation =
+        QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+    if (dataLocation.isEmpty()) {
+      return false;
+    }
+
+    const QString trashRoot = dataLocation + QStringLiteral("/Trash");
+    const QString filesDir = trashRoot + QStringLiteral("/files");
+    const QString infoDir = trashRoot + QStringLiteral("/info");
+    if (!QDir().mkpath(filesDir) || !QDir().mkpath(infoDir)) {
+      return false;
+    }
+
+    const QFileInfo info(absolutePath);
+    const QString baseName = info.fileName();
+    QString candidate = baseName;
+    int suffix = 2;
+    while (QFile::exists(filesDir + QLatin1Char('/') + candidate) ||
+           QFile::exists(infoDir + QLatin1Char('/') + candidate +
+                         QStringLiteral(".trashinfo"))) {
+      candidate = baseName + QLatin1Char('.') + QString::number(suffix++);
+    }
+
+    const QString destination = filesDir + QLatin1Char('/') + candidate;
+    const QString infoPath =
+        infoDir + QLatin1Char('/') + candidate + QStringLiteral(".trashinfo");
+
+    if (!movePath(absolutePath, destination)) {
+      return false;
+    }
+
+    QFile infoFile(infoPath);
+    if (!infoFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+      movePath(destination, absolutePath);
+      return false;
+    }
+
+    const QByteArray encodedPath =
+        QUrl::toPercentEncoding(absolutePath, QByteArrayLiteral("/"));
+    const QByteArray contents =
+        QByteArrayLiteral("[Trash Info]\nPath=") + encodedPath +
+        QByteArrayLiteral("\nDeletionDate=") +
+        QDateTime::currentDateTime()
+            .toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss"))
+            .toUtf8() +
+        QByteArrayLiteral("\n");
+    const bool written = infoFile.write(contents) == contents.size();
+    infoFile.close();
+    if (!written) {
+      QFile::remove(infoPath);
+      movePath(destination, absolutePath);
+      return false;
+    }
+    QFile::setPermissions(infoPath,
+                          QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+
+    if (trashedPath) {
+      *trashedPath = destination;
+    }
+    return true;
+  }
+
   mutable QMutex m_mutex;
   QList<TrashRecord> m_undoStack;
 };
